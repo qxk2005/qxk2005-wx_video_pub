@@ -1,12 +1,15 @@
 import functools
 import inspect
+import json
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ImageContent, TextContent
 
 from app import db
+from app.config import HOST, PORT
 from app.services import account_service, publisher_service
 
 db.init_db()
@@ -53,6 +56,27 @@ def _extract_related_ids(result: Any) -> tuple[Optional[str], Optional[str], str
     return task_id, draft_id, stage
 
 
+def _sanitize_result_for_db(result: Any) -> Any:
+    """将多模态返回值（含 ImageContent base64）转为轻量 JSON 存入历史记录。"""
+    if isinstance(result, list) and any(isinstance(x, (TextContent, ImageContent)) for x in result):
+        items = []
+        for x in result:
+            if isinstance(x, TextContent):
+                items.append({"type": "text", "text": x.text[:2000]})
+            elif isinstance(x, ImageContent):
+                items.append(
+                    {
+                        "type": "image",
+                        "mimeType": x.mime_type,
+                        "data_length": len(x.data or ""),
+                    }
+                )
+            else:
+                items.append(str(x))
+        return {"content": items}
+    return result
+
+
 def tracked_tool() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """注册 MCP 工具并自动将每次调用的入参、实时进度、结果、耗时写入 SQLite。"""
 
@@ -94,7 +118,7 @@ def tracked_tool() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
                     status=call_status,
                     progress=100,
                     stage=stage,
-                    result=res,
+                    result=_sanitize_result_for_db(res),
                     error=call_error,
                     related_task_id=task_id,
                     related_draft_id=draft_id,
@@ -132,6 +156,82 @@ def list_accounts() -> Dict[str, Any]:
 def check_account_status(account_id: Optional[str] = None) -> Dict[str, Any]:
     """在线校验指定（或默认）视频号账号的 Cookie 登录态是否有效。"""
     return account_service.check_account_status(account_id)
+
+
+@tracked_tool()
+def start_login_qr(
+    account_id: Optional[str] = None,
+    name: Optional[str] = None,
+    is_default: bool = False,
+    include_ascii: bool = True,
+) -> List[Union[TextContent, ImageContent]]:
+    """无头启动微信视频号扫码登录，并直接通过 MCP 回传高清登录二维码图片与终端字符画二维码。
+
+    无需弹出浏览器窗口，适合在 Codex 等智能体中直接展示二维码让用户使用微信扫码重新登录。
+    扫码后请调用 `check_login_status(session_id, wait_seconds=30)` 等待并确认登录完成。
+
+    参数:
+    - account_id: 可选；传入则更新该已有账号的 Cookie（重新登录），不传则新增或按视频号自动匹配更新
+    - name: 可选；自定义账号备注名
+    - is_default: 是否设为默认账号
+    - include_ascii: 是否在文本中附带终端 Unicode 字符画二维码（默认 True，方便纯终端客户端直接扫码）
+    """
+    session = account_service.login_manager.start_session(
+        account_id=account_id,
+        name=name,
+        is_default=is_default,
+        headless=True,
+    )
+    sid = session["session_id"]
+    ready = account_service.login_manager.wait_for_qr_ready(sid, timeout=30.0)
+    if not ready:
+        raise RuntimeError("登录会话创建失败")
+    if ready["status"] == "failed":
+        raise RuntimeError(ready.get("error") or ready.get("message") or "获取登录二维码失败")
+    if not ready.get("qr_ready") or not ready.get("qr_image_base64"):
+        raise RuntimeError("等待登录二维码超时，请重试或检查网络连接")
+
+    info = {
+        "session_id": sid,
+        "status": ready["status"],
+        "message": ready["message"],
+        "qr_image_path": ready.get("qr_image_path"),
+        "qr_image_url": f"http://{HOST}:{PORT}{ready.get('qr_image_url')}",
+        "next_step": f"请展示二维码让用户使用微信扫码并在手机上确认，然后调用 check_login_status(session_id='{sid}', wait_seconds=30) 确认登录完成。",
+    }
+    text_parts = [json.dumps(info, ensure_ascii=False, indent=2)]
+    if include_ascii and ready.get("qr_ascii"):
+        text_parts.append(
+            "\n请直接原样展示以下二维码供用户微信扫码（请保持等宽字体不要修改换行）：\n```\n"
+            + ready["qr_ascii"]
+            + "\n```"
+        )
+
+    return [
+        TextContent(type="text", text="\n".join(text_parts)),
+        ImageContent(type="image", data=ready["qr_image_base64"], mimeType="image/png"),
+    ]
+
+
+@tracked_tool()
+def check_login_status(session_id: str, wait_seconds: int = 20) -> Dict[str, Any]:
+    """查询 `start_login_qr` 发起的扫码登录状态。
+
+    参数:
+    - session_id: `start_login_qr` 返回的会话 ID
+    - wait_seconds: 可选长轮询等待秒数（0-60，默认 20 秒），用户扫码确认后会立即返回成功与新账号信息
+    """
+    session = account_service.login_manager.wait_for_login_update(session_id, wait_seconds=wait_seconds)
+    if not session:
+        raise ValueError(f"登录会话不存在或已过期: {session_id}")
+    return {"session": session}
+
+
+@tracked_tool()
+def cancel_login_qr(session_id: str) -> Dict[str, Any]:
+    """取消正在进行的扫码登录会话并关闭后台无头浏览器。"""
+    ok = account_service.login_manager.cancel_session(session_id)
+    return {"cancelled": ok, "session_id": session_id}
 
 
 @tracked_tool()

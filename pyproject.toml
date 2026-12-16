@@ -14,6 +14,7 @@ dependencies = [
     "pydantic>=2.9.0",
     "mcp>=2.0.0",
     "playwright>=1.49.0",
+    "qrcode>=7.4.0",
 ]
 
 [project.scripts]

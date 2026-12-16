@@ -26,6 +26,9 @@ interface Props {
 const TOOL_LABELS: Record<string, string> = {
   list_accounts: '查询账号列表',
   check_account_status: '校验账号登录态',
+  start_login_qr: '发起无头扫码登录',
+  check_login_status: '查询扫码登录状态',
+  cancel_login_qr: '取消扫码登录',
   publish_video: '发布视频',
   publish_images: '发布图文',
   create_draft: '创建草稿',

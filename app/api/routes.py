@@ -89,11 +89,13 @@ def api_start_qr_login(
     account_id: Optional[str] = None,
     name: Optional[str] = None,
     is_default: bool = False,
+    headless: bool = False,
 ) -> Dict[str, Any]:
     session = account_service.login_manager.start_session(
         account_id=account_id,
         name=name,
         is_default=is_default,
+        headless=headless,
     )
     return {"session": session}
 
@@ -104,6 +106,14 @@ def api_get_qr_login(session_id: str) -> Dict[str, Any]:
     if not session:
         raise HTTPException(status_code=404, detail="登录会话不存在")
     return {"session": session}
+
+
+@router.get("/accounts/login/{session_id}/qr")
+def api_get_qr_login_image(session_id: str) -> FileResponse:
+    qr_path = account_service.login_manager.get_qr_image_path(session_id)
+    if not qr_path:
+        raise HTTPException(status_code=404, detail="二维码尚未就绪或会话不存在")
+    return FileResponse(str(qr_path), media_type="image/png")
 
 
 @router.post("/accounts/login/{session_id}/cancel")

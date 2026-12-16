@@ -1,11 +1,15 @@
+import base64
+import io
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from channels_publisher import ChannelsPublisher
 
 from app import db
+from app.config import QR_DIR, ensure_dirs
 
 
 def _extract_profile_from_auth(auth_data: Dict[str, Any]) -> Tuple[str, str, str]:
@@ -34,6 +38,40 @@ def _extract_profile_from_auth(auth_data: Dict[str, Any]) -> Tuple[str, str, str
         or ""
     )
     return str(finder_username), str(nickname), str(avatar_url)
+
+
+def _decode_qr_and_render_ascii(png_bytes: bytes) -> Tuple[str, str]:
+    """尝试用 OpenCV 解码二维码内容，并用 qrcode 渲染为紧凑的终端 Unicode 字符画二维码。"""
+    qr_text = ""
+    qr_ascii = ""
+    try:
+        import cv2
+        import numpy as np
+
+        arr = np.frombuffer(png_bytes, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is not None:
+            detector = cv2.QRCodeDetector()
+            decoded, _, _ = detector.detectAndDecode(img)
+            if decoded:
+                qr_text = decoded.strip()
+    except Exception:
+        pass
+
+    if qr_text:
+        try:
+            import qrcode
+
+            qr = qrcode.QRCode(border=2, box_size=1)
+            qr.add_data(qr_text)
+            qr.make(fit=True)
+            buf = io.StringIO()
+            qr.print_ascii(out=buf, invert=True)
+            qr_ascii = buf.getvalue().rstrip("\n")
+        except Exception:
+            pass
+
+    return qr_text, qr_ascii
 
 
 def verify_cookie(cookie: str) -> Dict[str, Any]:
@@ -99,7 +137,7 @@ def check_account_status(account_id: Optional[str] = None) -> Dict[str, Any]:
     """在线校验指定（或默认）账号 Cookie 是否仍然有效。"""
     acc = db.get_account(account_id, include_cookie=True)
     if not acc:
-        raise ValueError("未找到视频号账号，请先在 WebUI 中扫码登录或添加 Cookie")
+        raise ValueError("未找到视频号账号，请先在 WebUI 或通过 MCP start_login_qr 扫码登录")
 
     checked_at = db.now_iso()
     try:
@@ -124,7 +162,7 @@ def check_account_status(account_id: Optional[str] = None) -> Dict[str, Any]:
 
 
 class PlaywrightLoginManager:
-    """使用 Playwright 弹出可视化浏览器窗口辅助扫码登录，自动抓取 Cookie。"""
+    """使用 Playwright 辅助扫码登录（支持弹窗模式与无头提取二维码模式），自动抓取 Cookie。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -137,12 +175,20 @@ class PlaywrightLoginManager:
         name: Optional[str] = None,
         is_default: bool = False,
         timeout_seconds: int = 180,
+        headless: bool = False,
     ) -> Dict[str, Any]:
         sid = uuid.uuid4().hex[:12]
         session_state: Dict[str, Any] = {
             "session_id": sid,
             "status": "starting",
-            "message": "正在启动浏览器，请稍候...",
+            "headless": headless,
+            "message": "正在启动浏览器获取登录二维码，请稍候...",
+            "qr_ready": False,
+            "qr_image_path": None,
+            "qr_image_url": f"/api/accounts/login/{sid}/qr",
+            "qr_image_base64": None,
+            "qr_text": "",
+            "qr_ascii": "",
             "account": None,
             "error": None,
             "cancelled": False,
@@ -153,18 +199,53 @@ class PlaywrightLoginManager:
 
         t = threading.Thread(
             target=self._run_login_flow,
-            args=(sid, account_id, name, is_default, timeout_seconds),
+            args=(sid, account_id, name, is_default, timeout_seconds, headless),
             daemon=True,
         )
         t.start()
         return self.get_session(sid)  # type: ignore[return-value]
 
-    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_session(self, session_id: str, include_qr_data: bool = False) -> Optional[Dict[str, Any]]:
         with self._lock:
             s = self._sessions.get(session_id)
             if not s:
                 return None
-            return {k: v for k, v in s.items() if k != "cancelled"}
+            hidden = {"cancelled"}
+            if not include_qr_data:
+                hidden.update({"qr_image_base64", "qr_ascii"})
+            return {k: v for k, v in s.items() if k not in hidden}
+
+    def get_qr_image_path(self, session_id: str) -> Optional[Path]:
+        with self._lock:
+            s = self._sessions.get(session_id)
+            if not s or not s.get("qr_image_path"):
+                return None
+            p = Path(s["qr_image_path"])
+            return p if p.exists() else None
+
+    def wait_for_qr_ready(self, session_id: str, timeout: float = 30.0) -> Optional[Dict[str, Any]]:
+        """等待会话抓取到二维码或进入终态（succeeded/failed/cancelled）。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            s = self.get_session(session_id, include_qr_data=True)
+            if not s:
+                return None
+            if s.get("qr_ready") or s["status"] in ("succeeded", "failed", "cancelled"):
+                return s
+            time.sleep(0.3)
+        return self.get_session(session_id, include_qr_data=True)
+
+    def wait_for_login_update(self, session_id: str, wait_seconds: int = 0) -> Optional[Dict[str, Any]]:
+        """查询登录状态，可选长轮询等待直到登录成功/失败/取消或超时。"""
+        wait_sec = max(0, min(int(wait_seconds), 60))
+        deadline = time.time() + wait_sec
+        while True:
+            s = self.get_session(session_id, include_qr_data=False)
+            if not s:
+                return None
+            if s["status"] in ("succeeded", "failed", "cancelled") or time.time() >= deadline:
+                return s
+            time.sleep(0.8)
 
     def cancel_session(self, session_id: str) -> bool:
         with self._lock:
@@ -172,7 +253,7 @@ class PlaywrightLoginManager:
             if not s:
                 return False
             s["cancelled"] = True
-            if s["status"] in ("starting", "waiting_scan"):
+            if s["status"] in ("starting", "waiting_scan", "scanned"):
                 s["status"] = "cancelled"
                 s["message"] = "已取消扫码登录"
             return True
@@ -187,6 +268,54 @@ class PlaywrightLoginManager:
             s = self._sessions.get(sid)
             return bool(s and s.get("cancelled"))
 
+    def _try_capture_qr(self, sid: str, page: Any, context: Any, last_qr_src: str) -> str:
+        """从微信登录 iframe 提取原始二维码图片（470x470）并保存到本地。"""
+        qr_src = ""
+        for frame in page.frames:
+            try:
+                src = frame.evaluate(
+                    """() => {
+                        const imgs = Array.from(document.querySelectorAll('img.js_qrcode_img, img[src*="connect/qrcode"]'));
+                        for (const img of imgs) {
+                            if (img.src && img.src.includes('qrcode')) return img.src;
+                        }
+                        return '';
+                    }"""
+                )
+                if src:
+                    qr_src = str(src)
+                    break
+            except Exception:
+                continue
+
+        if not qr_src or qr_src == last_qr_src:
+            return last_qr_src
+
+        try:
+            resp = context.request.get(qr_src, timeout=15000)
+            if resp.ok:
+                png_bytes = resp.body()
+                if png_bytes and len(png_bytes) > 200:
+                    ensure_dirs()
+                    qr_file = QR_DIR / f"{sid}.png"
+                    qr_file.write_bytes(png_bytes)
+                    qr_b64 = base64.b64encode(png_bytes).decode("ascii")
+                    qr_text, qr_ascii = _decode_qr_and_render_ascii(png_bytes)
+                    self._update(
+                        sid,
+                        qr_ready=True,
+                        qr_image_path=str(qr_file),
+                        qr_image_base64=qr_b64,
+                        qr_text=qr_text,
+                        qr_ascii=qr_ascii,
+                        status="waiting_scan",
+                        message="登录二维码已就绪，请使用微信扫码并确认登录...",
+                    )
+                    return qr_src
+        except Exception:
+            pass
+        return last_qr_src
+
     def _run_login_flow(
         self,
         sid: str,
@@ -194,6 +323,7 @@ class PlaywrightLoginManager:
         name: Optional[str],
         is_default: bool,
         timeout_seconds: int,
+        headless: bool,
     ) -> None:
         try:
             from playwright.sync_api import sync_playwright
@@ -209,10 +339,9 @@ class PlaywrightLoginManager:
         try:
             with sync_playwright() as p:
                 browser = None
-                # 优先复用本机已安装的 Chrome，避免强制下载 Chromium
                 for launch_kwargs in (
-                    {"channel": "chrome", "headless": False},
-                    {"headless": False},
+                    {"channel": "chrome", "headless": headless},
+                    {"headless": headless},
                 ):
                     try:
                         browser = p.chromium.launch(**launch_kwargs)
@@ -232,16 +361,22 @@ class PlaywrightLoginManager:
                 try:
                     context = browser.new_context(viewport={"width": 1180, "height": 820})
                     page = context.new_page()
-                    page.goto("https://channels.weixin.qq.com/platform/login", wait_until="domcontentloaded", timeout=30000)
-
-                    self._update(
-                        sid,
-                        status="waiting_scan",
-                        message="浏览器已打开，请使用微信扫描二维码登录视频号助手...",
+                    page.goto(
+                        "https://channels.weixin.qq.com/platform/login",
+                        wait_until="domcontentloaded",
+                        timeout=30000,
                     )
+
+                    if not headless:
+                        self._update(
+                            sid,
+                            status="waiting_scan",
+                            message="浏览器已打开，请使用微信扫描二维码登录视频号助手...",
+                        )
 
                     deadline = time.time() + timeout_seconds
                     last_verify_ts = 0.0
+                    last_qr_src = ""
 
                     while time.time() < deadline:
                         if self._is_cancelled(sid):
@@ -255,11 +390,32 @@ class PlaywrightLoginManager:
                             )
                             return
 
+                        # 抓取/更新二维码图片（无头与有头模式均支持）
+                        last_qr_src = self._try_capture_qr(sid, page, context, last_qr_src)
+
+                        # 检查是否已扫码等待手机确认
+                        for frame in page.frames:
+                            if "qrconnect" in (frame.url or ""):
+                                try:
+                                    body_text = frame.inner_text("body")
+                                    if "扫描成功" in body_text or "请在微信中点击确认" in body_text:
+                                        self._update(
+                                            sid,
+                                            status="scanned",
+                                            message="微信已扫码，请在手机上点击确认登录...",
+                                        )
+                                except Exception:
+                                    pass
+
                         cookies = context.cookies(["https://channels.weixin.qq.com"])
                         cookie_map = {c["name"]: c["value"] for c in cookies if c.get("value")}
                         has_session = bool(cookie_map.get("sessionid"))
                         current_url = page.url or ""
-                        left_login_page = "/login" not in current_url and "channels.weixin.qq.com/platform" in current_url
+                        left_login_page = (
+                            "/login" not in current_url
+                            and "login.html" not in current_url
+                            and "channels.weixin.qq.com/platform" in current_url
+                        )
 
                         if has_session and (left_login_page or time.time() - last_verify_ts >= 3.0):
                             last_verify_ts = time.time()

@@ -88,6 +88,8 @@ url = "http://127.0.0.1:8765/mcp"
 |------|--------|------|
 | 账号 | `list_accounts` | 列出已保存的所有视频号账号与状态 |
 | 账号 | `check_account_status` | 在线校验账号 Cookie 是否有效 |
+| 扫码 | `start_login_qr` | 无头获取视频号登录二维码，通过 MCP 直接回传 PNG 图片（`ImageContent`）与终端字符画二维码 |
+| 扫码 | `check_login_status` / `cancel_login_qr` | 长轮询等待用户扫码确认并自动保存新 Cookie / 取消登录会话 |
 | 发布 | `publish_video` | 发布视频（支持本地路径/URL、短标题、封面、话题、位置、定时） |
 | 发布 | `publish_images` | 发布图文（1-18张图、标题、正文、话题、位置、配乐、定时） |
 | 草稿 | `create_draft` / `list_drafts` / `publish_draft` / `delete_draft` | 本地草稿箱与待审核草稿管理 |
