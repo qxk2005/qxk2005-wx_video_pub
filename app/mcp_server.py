@@ -1,0 +1,359 @@
+import functools
+import inspect
+import os
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from mcp.server.mcpserver import MCPServer
+
+from app import db
+from app.services import account_service, publisher_service
+
+db.init_db()
+
+mcp = MCPServer(
+    name="wx-video-pub",
+    instructions=(
+        "微信视频号发布与管理 MCP 服务。"
+        "你可以查询已登录的视频号账号、检查登录态、发布视频或图文、管理本地草稿箱、"
+        "查看已发布作品列表、修改作品可见范围、获取作品短链，以及搜索位置和图文配乐。"
+        "注意：如果用户在 WebUI 开启了“MCP 发布前需人工确认”安全模式，直接发布调用会自动保存为待确认草稿，"
+        "需要提示用户前往 WebUI 审核并点击发布。"
+    ),
+)
+
+
+def _current_transport() -> str:
+    return os.environ.get("WX_VIDEO_PUB_MCP_TRANSPORT", "http")
+
+
+def _extract_related_ids(result: Any) -> tuple[Optional[str], Optional[str], str]:
+    """从工具返回值提取 (related_task_id, related_draft_id, stage_label)。"""
+    if not isinstance(result, dict):
+        return None, None, "执行完成"
+    task_id = None
+    draft_id = None
+    stage = "执行完成"
+
+    if isinstance(result.get("task"), dict):
+        task_id = result["task"].get("id")
+        task_status = result["task"].get("status")
+        if task_status == "queued":
+            stage = "已提交后台任务"
+        elif task_status == "succeeded":
+            stage = "发布成功"
+        elif task_status == "failed":
+            stage = "发布失败"
+
+    if isinstance(result.get("draft"), dict):
+        draft_id = result["draft"].get("id")
+        if result.get("intercepted"):
+            stage = "已拦截转待审核草稿"
+
+    return task_id, draft_id, stage
+
+
+def tracked_tool() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """注册 MCP 工具并自动将每次调用的入参、实时进度、结果、耗时写入 SQLite。"""
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        sig = inspect.signature(func)
+
+        @functools.wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            try:
+                bound = sig.bind_partial(*args, **kwargs)
+                bound.apply_defaults()
+                arguments = dict(bound.arguments)
+            except Exception:
+                arguments = dict(kwargs)
+
+            t0 = time.monotonic()
+            call_rec = db.create_mcp_call(
+                tool_name=func.__name__,
+                transport=_current_transport(),
+                arguments=arguments,
+                stage="开始执行",
+            )
+            call_id = call_rec["id"]
+            publisher_service.set_current_mcp_call_id(call_id)
+            try:
+                res = func(*args, **kwargs)
+                duration_ms = int((time.monotonic() - t0) * 1000)
+                task_id, draft_id, stage = _extract_related_ids(res)
+                # 如果同步发布任务失败，也在 MCP 调用记录中清晰体现
+                call_status = "succeeded"
+                call_error = None
+                if isinstance(res, dict) and isinstance(res.get("task"), dict):
+                    if res["task"].get("status") == "failed":
+                        call_status = "failed"
+                        call_error = res["task"].get("error") or "发布任务失败"
+
+                db.update_mcp_call(
+                    call_id,
+                    status=call_status,
+                    progress=100,
+                    stage=stage,
+                    result=res,
+                    error=call_error,
+                    related_task_id=task_id,
+                    related_draft_id=draft_id,
+                    duration_ms=duration_ms,
+                    finished_at=db.now_iso(),
+                )
+                return res
+            except Exception as exc:
+                duration_ms = int((time.monotonic() - t0) * 1000)
+                db.update_mcp_call(
+                    call_id,
+                    status="failed",
+                    progress=100,
+                    stage="调用异常",
+                    error=str(exc),
+                    duration_ms=duration_ms,
+                    finished_at=db.now_iso(),
+                )
+                raise
+            finally:
+                publisher_service.set_current_mcp_call_id(None)
+
+        return mcp.tool()(wrapper)
+
+    return decorator
+
+
+@tracked_tool()
+def list_accounts() -> Dict[str, Any]:
+    """列出已保存的所有微信视频号账号（含默认账号标识、昵称与登录状态）。"""
+    return {"accounts": db.list_accounts(include_cookie=False)}
+
+
+@tracked_tool()
+def check_account_status(account_id: Optional[str] = None) -> Dict[str, Any]:
+    """在线校验指定（或默认）视频号账号的 Cookie 登录态是否有效。"""
+    return account_service.check_account_status(account_id)
+
+
+@tracked_tool()
+def publish_video(
+    video_path: str,
+    description: str = "",
+    short_title: str = "",
+    topics: Optional[List[str]] = None,
+    cover_path: Optional[str] = None,
+    location: Optional[str] = None,
+    schedule: Optional[str] = None,
+    wait_clip: bool = True,
+    account_id: Optional[str] = None,
+    wait_result: bool = True,
+) -> Dict[str, Any]:
+    """发布视频到微信视频号。
+
+    参数:
+    - video_path: 本地 MP4 绝对路径或 http(s) 视频 URL
+    - description: 视频文案描述（≤1000字）
+    - short_title: 短标题（6-16字，可选）
+    - topics: 话题标签列表，如 ["生活", "Vlog"]
+    - cover_path: 封面图片本地路径或 URL（不传则自动从视频抽帧）
+    - location: 位置关键词（如 "北京市" 或 "咖啡厅"），不传则不显示位置
+    - schedule: 定时发布时间（如 "2026-12-20 18:00" 或 Unix 时间戳），不传则立即发布
+    - wait_clip: 是否等待视频号裁剪完成（默认 True）
+    - account_id: 账号 ID，不传则使用默认账号
+    - wait_result: 是否等待发布完成返回结果（False 则后台异步执行并返回 task_id）
+    """
+    return publisher_service.submit_video_publish(
+        video_path=video_path,
+        description=description,
+        short_title=short_title,
+        topics=topics or [],
+        cover_path=cover_path,
+        location=location,
+        schedule=schedule,
+        wait_clip=wait_clip,
+        account_id=account_id,
+        source="mcp",
+        wait=wait_result,
+    )
+
+
+@tracked_tool()
+def publish_images(
+    image_paths: List[str],
+    title: str,
+    description: str = "",
+    topics: Optional[List[str]] = None,
+    location: Optional[str] = None,
+    schedule: Optional[str] = None,
+    music_id: Optional[str] = None,
+    account_id: Optional[str] = None,
+    wait_result: bool = True,
+) -> Dict[str, Any]:
+    """发布图文到微信视频号。
+
+    参数:
+    - image_paths: 图片本地路径或 http(s) URL 列表（1-18张，JPEG/PNG）
+    - title: 图文标题（必填，≤22字）
+    - description: 正文描述（≤1000字）
+    - topics: 话题标签列表
+    - location: 位置关键词（可选）
+    - schedule: 定时发布时间（可选）
+    - music_id: 图文配乐的 listenId 或 musicSid（可用 search_bgm 查询）
+    - account_id: 账号 ID，不传则使用默认账号
+    - wait_result: 是否等待发布完成返回结果
+    """
+    return publisher_service.submit_images_publish(
+        image_paths=image_paths,
+        title=title,
+        description=description,
+        topics=topics or [],
+        location=location,
+        schedule=schedule,
+        music_id=music_id,
+        account_id=account_id,
+        source="mcp",
+        wait=wait_result,
+    )
+
+
+@tracked_tool()
+def create_draft(
+    media_type: str,
+    description: str = "",
+    title: str = "",
+    short_title: str = "",
+    topics: Optional[List[str]] = None,
+    video_path: Optional[str] = None,
+    cover_path: Optional[str] = None,
+    image_paths: Optional[List[str]] = None,
+    location: Optional[str] = None,
+    schedule: Optional[str] = None,
+    music_id: Optional[str] = None,
+    account_id: Optional[str] = None,
+    pending_approval: bool = False,
+) -> Dict[str, Any]:
+    """创建本地视频或图文草稿（不会立即发布，可在 WebUI 中预览和确认发布）。
+
+    media_type 必须为 "video" 或 "images"。
+    """
+    if media_type not in ("video", "images"):
+        raise ValueError("media_type 必须为 'video' 或 'images'")
+    draft = db.create_draft(
+        {
+            "account_id": account_id,
+            "media_type": media_type,
+            "source": "mcp",
+            "status": "pending_approval" if pending_approval else "draft",
+            "title": title,
+            "short_title": short_title,
+            "description": description,
+            "topics": topics or [],
+            "video_path": video_path,
+            "cover_path": cover_path,
+            "image_paths": image_paths or [],
+            "location": location,
+            "schedule": schedule,
+            "music_id": music_id,
+        }
+    )
+    return {"draft": draft}
+
+
+@tracked_tool()
+def list_drafts(status: Optional[str] = None, limit: int = 50) -> Dict[str, Any]:
+    """查看本地草稿箱列表。status 可选：draft / pending_approval / published / failed / rejected。"""
+    return {"drafts": db.list_drafts(status=status, limit=limit)}
+
+
+@tracked_tool()
+def publish_draft(draft_id: str, wait_result: bool = True) -> Dict[str, Any]:
+    """发布指定的本地草稿。如果开启了 MCP 安全模式，则仅标记为待人工确认。"""
+    return publisher_service.publish_draft(draft_id, source="mcp", wait=wait_result)
+
+
+@tracked_tool()
+def delete_draft(draft_id: str) -> Dict[str, Any]:
+    """删除指定的本地草稿。"""
+    return {"deleted": db.delete_draft(draft_id), "draft_id": draft_id}
+
+
+@tracked_tool()
+def list_posts(
+    account_id: Optional[str] = None,
+    page_size: int = 10,
+    current_page: int = 1,
+    userpage_type: int = 3,
+) -> Dict[str, Any]:
+    """查询视频号已发布作品列表（含作品 export_id、nonce_id、标题、可见范围与基础互动数据）。"""
+    return publisher_service.list_posts(
+        account_id=account_id,
+        page_size=page_size,
+        current_page=current_page,
+        userpage_type=userpage_type,
+    )
+
+
+@tracked_tool()
+def update_post_visibility(
+    export_id: str,
+    visible_type: int,
+    account_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """修改已发布作品的可见范围。visible_type: 1=公开, 2=仅粉丝可见, 3=仅自己可见。"""
+    if visible_type not in (1, 2, 3):
+        raise ValueError("visible_type 必须为 1(公开)、2(仅粉丝) 或 3(仅自己)")
+    return publisher_service.update_post_visible(
+        export_id=export_id,
+        visible_type=visible_type,
+        account_id=account_id,
+    )
+
+
+@tracked_tool()
+def get_post_short_link(
+    export_id: str,
+    nonce_id: str,
+    account_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """获取已发布作品的微信短链（https://weixin.qq.com/sph/...）。"""
+    return publisher_service.get_post_short_link(
+        export_id=export_id,
+        nonce_id=nonce_id,
+        account_id=account_id,
+    )
+
+
+@tracked_tool()
+def list_tasks(status: Optional[str] = None, limit: int = 20) -> Dict[str, Any]:
+    """查询历史发布任务记录与状态。"""
+    return {"tasks": db.list_tasks(limit=limit, status=status)}
+
+
+@tracked_tool()
+def get_task_status(task_id: str) -> Dict[str, Any]:
+    """查询单个发布任务的实时进度、日志和最终结果。"""
+    task = db.get_task(task_id)
+    if not task:
+        raise ValueError(f"任务不存在: {task_id}")
+    return {"task": task}
+
+
+@tracked_tool()
+def search_location(query: str, account_id: Optional[str] = None) -> Dict[str, Any]:
+    """搜索微信视频号支持的地理位置。"""
+    return publisher_service.search_location(query=query, account_id=account_id)
+
+
+@tracked_tool()
+def search_bgm(
+    query: str = "",
+    type_: int = 104,
+    page_size: int = 20,
+    account_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """搜索或获取图文推荐配乐（BGM）。type_: 103=推荐, 104=关键词搜索, 3=收藏。"""
+    return publisher_service.search_bgm(
+        query=query,
+        type_=type_,
+        page_size=page_size,
+        account_id=account_id,
+    )

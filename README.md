@@ -1,180 +1,123 @@
-# 微信视频号助手接口发布
+# 微信视频号发布与管理平台（WebUI + MCP Server）
 
-通过调用 [视频号助手](https://channels.weixin.qq.com/platform) 网页接口，用 Python 发布**视频**与**图文**（无需浏览器自动化）。
+基于 [视频号助手](https://channels.weixin.qq.com/platform) 网页接口实现的个人微信视频号发布与管理平台，提供**本地 WebUI 控制台**与**双模式 MCP Server**，方便直接用 **ChatGPT Codex** 等 AI 助手管理与发布个人视频号视频和图文。
 
 > **免责声明**：本项目为非官方接口实现，仅供学习研究；使用风险自负。完整条款见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
-| 类型 | 助手页面 |
-|------|----------|
-| 视频 | https://channels.weixin.qq.com/platform/post/create |
-| 图文 | https://channels.weixin.qq.com/platform/post/finderNewLifeCreate |
+## 核心特性
 
-## 功能
+- **现代 WebUI 控制台**（FastAPI + React + Tailwind CSS）：
+  - **多账号管理 + Playwright 微信扫码登录**：点击扫码弹出浏览器窗口自动抓取 Cookie，也支持手动粘贴 Cookie、在线检测登录态与切换默认账号。
+  - **视频 / 图文发布**：支持拖拽上传本地文件或填写本地路径 / http(s) URL、封面抽帧或自定义封面、话题标签、位置搜索、图文配乐（BGM）搜索、定时发布。
+  - **本地草稿箱 & 安全审核**：支持草稿管理，并内置全局「MCP 发布前需人工确认」开关（开启后 Codex 直接发布会自动转为待确认草稿）。
+  - **已发作品管理**：分页查看已发作品、修改可见范围（公开 / 仅粉丝 / 仅自己）、一键获取并复制微信短链（`https://weixin.qq.com/sph/...`）。
+  - **后台异步任务与实时日志**：大视频上传与裁剪后台运行，WebUI 实时展示进度条与详细日志。
+  - **MCP 调用历史与实时进度监控**：无论 Codex 通过 `stdio` 还是 `Streamable HTTP` 调用任意 MCP 工具，均自动记录调用来源、入参、实时进度与阶段、耗时、返回结果及关联发布任务日志，彻底告别黑盒。
+- **双模式 MCP Server**（基于官方 `mcp` Python SDK）：
+  - **stdio 模式**：供 Codex CLI 按需拉起，无需常驻 WebUI。
+  - **Streamable HTTP 模式**：直接挂载在 WebUI 服务的 `/mcp` 端点上。
+  - 两种模式共享同一个本地 SQLite 数据库（`data/wx_video_pub.db`）。
 
-- 视频发布：CDN 分片上传 → 裁剪 → `post_create`（`mediaType=4`）
-- 图文发布：图片上传 → `post_create`（`mediaType=2` + `finderNewlifeDesc`）
-- 媒体支持**本地路径**或 **http(s) URL**（远程文件下载后上传，结束自动删临时文件）
-- 封面、位置、定时发表、话题、图文配乐
-- 发布成功后解析短链（`https://weixin.qq.com/sph/...`）
+## 环境要求与依赖安装
 
-## 环境
+- **Python**：3.10+（推荐 3.11 ~ 3.13）
+- **Node.js**：18+（仅首次构建前端时需要）
+- **浏览器**：本机已安装 Google Chrome（Playwright 扫码登录默认直接复用）；若未安装，执行 `playwright install chromium`
 
-- Python 3.9+
-- 依赖：`requests`、`Pillow`（读图片尺寸）；视频抽帧封面可选 `opencv-python`
-
-```bash
-pip install requests Pillow
-# 可选：未传封面时从视频抽帧
-pip install opencv-python
-```
-
-## 快速开始
-
-1. 浏览器登录 [视频号助手](https://channels.weixin.qq.com/platform)，从 Cookie 中取出 `sessionid`、`wxuin` 等。
-2. 填入 `main.py` 的 `cookies` 字符串。
-3. 运行：
+手动安装 Python 与前端依赖：
 
 ```bash
-python main.py
+# 1. 创建虚拟环境并安装 Python 依赖
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 如未安装本机 Google Chrome，可安装 Playwright Chromium：
+# playwright install chromium
+
+# 2. 构建前端静态资源
+cd frontend && npm install && npm run build && cd ..
 ```
 
-或在代码中调用：
+## 快速启动
 
-```python
-from channels_publisher import ChannelsPublisher, setup_logging
+### 1. 一键启动 WebUI（同时开启 HTTP MCP）
 
-setup_logging()
-publisher = ChannelsPublisher(cookie="sessionid=...; wxuin=...")
-
-# 图文
-publisher.publish_images(
-    image_paths=["a.jpg", "https://example.com/b.png"],
-    title="图文标题",          # 必填，≤22 字
-    description="正文描述",
-    topics=["测试"],
-    location="咖啡厅",         # 可选
-    schedule=None,             # 可选定时
-    music_id="78221539020626016",  # 可选配乐
-)
-
-# 视频
-publisher.publish(
-    video_path="video.mp4",    # 或视频 URL
-    description="视频描述",
-    short_title="短标题六到十六",  # 6–16 字
-    topics=["故事"],
-    cover_path="cover.jpg",    # 可选；不传则从视频抽帧
-    location=None,
-    schedule=None,
-    wait_clip=True,
-)
+```bash
+chmod +x start.sh
+./start.sh
 ```
 
-## 参数说明
+启动后访问：
+- **WebUI 控制台**：`http://127.0.0.1:8765`
+- **Streamable HTTP MCP**：`http://127.0.0.1:8765/mcp`
 
-### 位置 `location`
+> 默认优先复用本机已安装的 Google Chrome 执行扫码登录；如未安装 Chrome，可运行 `.venv/bin/playwright install chromium`。
 
-| 值 | 行为 |
-|----|------|
-| `None` / `False` | 不显示位置（默认） |
-| `True` | 附近搜索第一条 |
-| `"石家庄市"` / `"咖啡厅"` | 关键词搜索 |
-| `{"latitude", "longitude", "city", ...}` | 手动坐标 |
+### 2. 接入 ChatGPT Codex（MCP）
 
-### 定时 `schedule`
+在 WebUI 的 **「账号与 MCP」** 页面可直接一键复制适配本机绝对路径的配置。
 
-| 值 | 行为 |
-|----|------|
-| `None` | 立即发表 |
-| Unix 秒 / `"2026-08-10 18:00"` / `datetime` | 定时发表 |
+#### 方式一：stdio 模式（推荐，无需常驻 WebUI）
 
-若定时时间 `≤ 当前时间 + 30 秒`（含已过期），自动改为立即发表。
+在 `~/.codex/config.toml` 中添加（将路径替换为你的项目绝对路径）：
 
-### 图文配乐 `music_id`
-
-传入 BGM 的 `listenId`（优先）或 `musicSid` 即可：
-
-```python
-data = publisher.get_bgm_list(type_=104, query="告白气球")
-# data["items"][i]["listenItem"]["playableInfo"]["listenId"]
-# 或 listenItem["musicSid"]
+```toml
+[mcp_servers.wx_video_pub]
+command = "/path/to/wx_video_pub/.venv/bin/python"
+args = ["-m", "app.mcp_stdio"]
+cwd = "/path/to/wx_video_pub"
 ```
 
-- `type_=103`：推荐
-- `type_=104`：搜索（需 `query`）
-- `type_=3`：收藏
+或使用 Codex CLI 命令：
 
-### 可见性
-
-发布后会尝试确保作品为公开可见（`visibleType=1`）。常量：`VISIBLE_PUBLIC=1` / `VISIBLE_FOLLOW=2` / `VISIBLE_SELF=3`。
-
-## 字段限制（助手网页端）
-
-以下来自视频号助手前端校验；服务端可能另有规则。部分账号开通 20GB/长视频能力后，视频上限会更高。
-
-### 文案
-
-| 字段 | 视频 | 图文 |
-|------|------|------|
-| **标题** | `short_title`：**6–16** 字；可选 `mpTitle`：**≤30** 字 | `title`：**≤22** 字，**必填** |
-| **描述** `description` | **≤1000** 字 | **≤1000** 字 |
-| **topics** | 前端未见数量上限 | 同左 |
-
-- `topics` 会拼进描述，占用 1000 字额度。
-
-### 图片（图文 / 封面）
-
-| 项 | 限制 |
-|----|------|
-| 张数 | 图文最多 **18** 张 |
-| 单张大小 | **≤ 20MB** |
-| 格式 | **JPEG / JPG / PNG**（`image/jpeg,image/jpg,image/png`） |
-
-### 视频
-
-| 项 | 默认账号 | 开通 20GB/长视频能力后 |
-|----|----------|------------------------|
-| 时长 | **3 秒 ~ 2 小时** | **3 秒 ~ 8 小时** |
-| 大小 | **≤ 4GB** | **≤ 20GB** |
-| 格式 | **MP4 / H.264** | 同左 |
-| 宽高比 | **1:3 ~ 3:1** | 同左 |
-
-建议（前端提示，非全部硬校验）：
-
-- 分辨率 **720p 及以上**
-- 视频码率 **≤ 10Mbps**，帧率 **≤ 60fps**
-- 音频 **AAC**，码率 **≥ 128kbps**，采样率 **≥ 48kHz**
-
-其它：
-
-- 横版视频发布时需带 `cardShowStyle=2` 与 `shareCoverUrl`（本项目会自动处理），否则可能报错 `300002`。
-- 封面图同样按图片限制（≤20MB，JPEG/PNG）。
-
-## 返回值
-
-成功时接口 `errCode=0`，并尽量附带：
-
-| 字段 | 说明 |
-|------|------|
-| `exportId` | 作品 ID |
-| `shortUrl` | 短链，如 `https://weixin.qq.com/sph/...` |
-| `feedUrl` | 助手侧 feed 链接 |
-| `visibleType` / `visibleName` | 可见范围 |
-
-## 项目结构
-
-```
-channels_publisher.py   # 核心：鉴权、CDN 上传、视频/图文发布
-main.py                 # Cookie 与调用示例
-china_city_centers.py   # 城市中心坐标（位置搜索校正）
-_gen_city_centers.py    # 生成城市坐标数据（可选）
-README.md
+```bash
+codex mcp add wx_video_pub -- "/path/to/wx_video_pub/.venv/bin/python" -m app.mcp_stdio
 ```
 
-## 流程概要
+#### 方式二：Streamable HTTP 模式（需先运行 `./start.sh`）
 
-**视频**：`auth_data` → `helper_upload_params` → 上传视频/封面 → `post_clip_video` →（可选等待结果）→ `post_create` → 解析短链  
+```toml
+[mcp_servers.wx_video_pub]
+url = "http://127.0.0.1:8765/mcp"
+```
 
-**图文**：`auth_data` → `helper_upload_params` → 上传图片 → `post_create`（含 `finderNewlifeDesc` / 可选 `followPostInfo`）→ 解析短链  
+## MCP 工具一览
 
-Cookie 失效时重新从助手后台复制即可。
+| 分类 | 工具名 | 说明 |
+|------|--------|------|
+| 账号 | `list_accounts` | 列出已保存的所有视频号账号与状态 |
+| 账号 | `check_account_status` | 在线校验账号 Cookie 是否有效 |
+| 发布 | `publish_video` | 发布视频（支持本地路径/URL、短标题、封面、话题、位置、定时） |
+| 发布 | `publish_images` | 发布图文（1-18张图、标题、正文、话题、位置、配乐、定时） |
+| 草稿 | `create_draft` / `list_drafts` / `publish_draft` / `delete_draft` | 本地草稿箱与待审核草稿管理 |
+| 作品 | `list_posts` | 查询已发布作品列表及基础互动数据 |
+| 作品 | `update_post_visibility` | 修改作品可见范围（1公开 / 2仅粉丝 / 3仅自己） |
+| 作品 | `get_post_short_link` | 获取作品短链（`https://weixin.qq.com/sph/...`） |
+| 任务 | `list_tasks` / `get_task_status` | 查询发布任务进度、日志与结果 |
+| 辅助 | `search_location` / `search_bgm` | 搜索视频号位置与图文配乐 |
+
+## 目录结构
+
+```text
+wx_video_pub/
+├── channels_publisher.py   # 原核心：视频号鉴权、CDN 上传、视频/图文发布
+├── china_city_centers.py   # 城市坐标数据
+├── start.sh                # 一键启动脚本
+├── app/
+│   ├── server.py           # FastAPI 主入口（WebUI + REST API + HTTP MCP）
+│   ├── mcp_server.py       # MCP 工具定义
+│   ├── mcp_stdio.py        # 独立 stdio MCP 入口
+│   ├── db.py               # SQLite 数据层（WAL 模式）
+│   ├── api/routes.py       # REST API 路由
+│   └── services/           # 账号/扫码登录与发布任务服务
+└── frontend/               # React + Vite + Tailwind CSS 前端
+```
+
+## 环境变量
+
+| 变量名 | 默认值 | 说明 |
+|--------|--------|------|
+| `WX_VIDEO_PUB_HOST` | `127.0.0.1` | WebUI 监听地址 |
+| `WX_VIDEO_PUB_PORT` | `8765` | WebUI 监听端口 |
+| `WX_VIDEO_PUB_DATA_DIR` | `./data` | SQLite 数据库与上传文件存储目录 |
