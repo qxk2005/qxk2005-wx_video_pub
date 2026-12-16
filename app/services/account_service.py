@@ -359,7 +359,25 @@ class PlaywrightLoginManager:
                     return
 
                 try:
-                    context = browser.new_context(viewport={"width": 1180, "height": 820})
+                    context = browser.new_context(
+                        viewport={"width": 1180, "height": 820},
+                        user_agent=(
+                            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                            "AppleWebKit/537.36 (KHTML, like Gecko) "
+                            "Chrome/131.0.0.0 Safari/537.36"
+                        ),
+                    )
+                    # 拦截微信桌面端本地快登探测（localhost.weixin.qq.com:14013 等），
+                    # 强制登录页进入标准二维码扫码模式并发起 lp.open.weixin.qq.com 长轮询
+                    for pat in (
+                        "*://localhost.weixin.qq.com:*/**",
+                        "*://127.0.0.1:*/**",
+                        "*://localhost:*/**",
+                        "*://*.weixin.qq.com:140*/**",
+                        "*://*.weixin.qq.com:130*/**",
+                    ):
+                        context.route(pat, lambda route: route.abort())
+
                     page = context.new_page()
                     page.goto(
                         "https://channels.weixin.qq.com/platform/login",
@@ -382,23 +400,41 @@ class PlaywrightLoginManager:
                         if self._is_cancelled(sid):
                             return
 
-                        if page.is_closed():
+                        active_pages = [pg for pg in context.pages if not pg.is_closed()]
+                        if not active_pages:
                             self._update(
                                 sid,
                                 status="cancelled",
                                 message="浏览器窗口已关闭，登录中止",
                             )
                             return
+                        page = active_pages[-1]
 
                         # 抓取/更新二维码图片（无头与有头模式均支持）
                         last_qr_src = self._try_capture_qr(sid, page, context, last_qr_src)
 
-                        # 检查是否已扫码等待手机确认
+                        # 检查是否已扫码等待手机确认（仅检查实际可见的 DOM 节点，避免命中隐藏模板文字）
                         for frame in page.frames:
                             if "qrconnect" in (frame.url or ""):
                                 try:
-                                    body_text = frame.inner_text("body")
-                                    if "扫描成功" in body_text or "请在微信中点击确认" in body_text:
+                                    is_scanned = frame.evaluate(
+                                        """() => {
+                                            const nodes = Array.from(document.querySelectorAll('h4, p, div, span'));
+                                            for (const el of nodes) {
+                                                if (el.children.length > 0) continue;
+                                                const txt = (el.textContent || '').trim();
+                                                if (!txt) continue;
+                                                if (txt.includes('扫描成功') || txt.includes('请在微信中点击确认')) {
+                                                    const st = window.getComputedStyle(el);
+                                                    if (st.display !== 'none' && st.visibility !== 'hidden' && el.offsetParent !== null) {
+                                                        return true;
+                                                    }
+                                                }
+                                            }
+                                            return false;
+                                        }"""
+                                    )
+                                    if is_scanned:
                                         self._update(
                                             sid,
                                             status="scanned",
@@ -407,7 +443,11 @@ class PlaywrightLoginManager:
                                 except Exception:
                                     pass
 
-                        cookies = context.cookies(["https://channels.weixin.qq.com"])
+                        try:
+                            cookies = context.cookies(["https://channels.weixin.qq.com"])
+                        except Exception:
+                            cookies = []
+
                         cookie_map = {c["name"]: c["value"] for c in cookies if c.get("value")}
                         has_session = bool(cookie_map.get("sessionid"))
                         current_url = page.url or ""
@@ -417,7 +457,7 @@ class PlaywrightLoginManager:
                             and "channels.weixin.qq.com/platform" in current_url
                         )
 
-                        if has_session and (left_login_page or time.time() - last_verify_ts >= 3.0):
+                        if has_session and (left_login_page or time.time() - last_verify_ts >= 2.0):
                             last_verify_ts = time.time()
                             cookie_str = "; ".join(f"{k}={v}" for k, v in cookie_map.items())
                             try:
@@ -455,7 +495,11 @@ class PlaywrightLoginManager:
                             except Exception:
                                 pass
 
-                        time.sleep(1.0)
+                        # 使用 wait_for_timeout 让 Playwright 事件循环持续处理路由与回调
+                        try:
+                            page.wait_for_timeout(800)
+                        except Exception:
+                            time.sleep(0.8)
 
                     self._update(
                         sid,
