@@ -165,9 +165,9 @@ def start_login_qr(
     is_default: bool = False,
     include_ascii: bool = True,
 ) -> List[Union[TextContent, ImageContent]]:
-    """无头启动微信视频号扫码登录，并直接通过 MCP 回传高清登录二维码图片与终端字符画二维码。
+    """通过纯 HTTP 官方 OAuth 扫码协议获取微信视频号高清登录二维码（无需启动浏览器，约 0.5 秒出码，最多支持 3 个扫码会话并行存活）。
 
-    无需弹出浏览器窗口，适合在 Codex 等智能体中直接展示二维码让用户使用微信扫码重新登录。
+    适合在 Codex 等智能体中直接展示二维码让用户使用微信扫码重新登录。
     扫码后请调用 `check_login_status(session_id, wait_seconds=30)` 等待并确认登录完成。
 
     参数:
@@ -180,10 +180,10 @@ def start_login_qr(
         account_id=account_id,
         name=name,
         is_default=is_default,
-        headless=True,
+        mode="http",
     )
     sid = session["session_id"]
-    ready = account_service.login_manager.wait_for_qr_ready(sid, timeout=30.0)
+    ready = account_service.login_manager.wait_for_qr_ready(sid, timeout=20.0)
     if not ready:
         raise RuntimeError("登录会话创建失败")
     if ready["status"] == "failed":

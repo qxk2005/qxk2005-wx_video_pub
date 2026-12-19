@@ -45,7 +45,13 @@ export function SettingsPage({
   // 轮询扫码登录状态
   useEffect(() => {
     if (!loginSession) return
-    if (loginSession.status !== 'starting' && loginSession.status !== 'waiting_scan') return
+    if (
+      loginSession.status !== 'starting' &&
+      loginSession.status !== 'waiting_scan' &&
+      loginSession.status !== 'scanned'
+    ) {
+      return
+    }
 
     const timer = setInterval(async () => {
       try {
@@ -60,14 +66,14 @@ export function SettingsPage({
       } catch {
         clearInterval(timer)
       }
-    }, 1500)
+    }, 1200)
 
     return () => clearInterval(timer)
   }, [loginSession?.session_id, loginSession?.status])
 
-  const handleStartQrLogin = async (accountId?: string) => {
+  const handleStartQrLogin = async (accountId?: string, mode: 'http' | 'browser' = 'http') => {
     try {
-      const res = await api.startQrLogin({ account_id: accountId })
+      const res = await api.startQrLogin({ account_id: accountId, mode })
       setLoginSession(res.session)
     } catch (e: any) {
       onNotify(e.message || '启动扫码登录失败', 'error')
@@ -149,16 +155,22 @@ export function SettingsPage({
           <div>
             <h2 className="text-base font-semibold text-slate-900">视频号账号管理</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              支持多账号管理，通过 Playwright 弹出浏览器扫码自动提取 Cookie，也支持手动粘贴 Cookie。
+              支持多账号管理，默认使用纯 HTTP 官方扫码协议（秒出码、无需弹出浏览器），也保留浏览器弹窗与手动 Cookie 备用方式。
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
-              onClick={() => handleStartQrLogin()}
+              onClick={() => handleStartQrLogin(undefined, 'http')}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700"
             >
               <QrCode className="h-4 w-4" />
               微信扫码登录
+            </button>
+            <button
+              onClick={() => handleStartQrLogin(undefined, 'browser')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              浏览器登录
             </button>
             <button
               onClick={() => setShowCookieForm((v) => !v)}
@@ -170,22 +182,52 @@ export function SettingsPage({
           </div>
         </div>
 
-        {/* 扫码状态提示条 */}
+        {/* 扫码状态与内嵌二维码面板 */}
         {loginSession && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-            <div className="flex items-center gap-2.5">
-              {(loginSession.status === 'starting' || loginSession.status === 'waiting_scan') && (
-                <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-              )}
-              <span>{loginSession.message}</span>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3 text-sm text-emerald-900">
+              <div className="flex items-center gap-2.5">
+                {(loginSession.status === 'starting' ||
+                  loginSession.status === 'waiting_scan' ||
+                  loginSession.status === 'scanned') && (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600 shrink-0" />
+                )}
+                <span className="font-medium">{loginSession.message}</span>
+              </div>
+              <button
+                onClick={handleCancelQrLogin}
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs text-slate-600 border border-slate-200 hover:bg-slate-50 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+                {loginSession.status === 'waiting_scan' ||
+                loginSession.status === 'starting' ||
+                loginSession.status === 'scanned'
+                  ? '取消'
+                  : '关闭'}
+              </button>
             </div>
-            <button
-              onClick={handleCancelQrLogin}
-              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs text-slate-600 border border-slate-200 hover:bg-slate-50"
-            >
-              <X className="h-3.5 w-3.5" />
-              {loginSession.status === 'waiting_scan' || loginSession.status === 'starting' ? '取消' : '关闭'}
-            </button>
+
+            {loginSession.qr_ready &&
+              loginSession.qr_image_url &&
+              (loginSession.status === 'waiting_scan' || loginSession.status === 'scanned') && (
+                <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl bg-white p-4 border border-emerald-100">
+                  <img
+                    src={loginSession.qr_image_url}
+                    alt="微信视频号登录二维码"
+                    className="h-48 w-48 rounded-lg border border-slate-200 object-contain"
+                  />
+                  <div className="text-xs text-slate-600 space-y-1.5">
+                    <div className="text-sm font-semibold text-slate-900">请使用手机微信扫一扫</div>
+                    <div>
+                      当前状态：
+                      <span className="font-medium text-emerald-700">
+                        {loginSession.status === 'scanned' ? '已扫码，请在手机上点击「确认登录」' : '等待扫码...'}
+                      </span>
+                    </div>
+                    <div className="text-slate-400">会话 ID：{loginSession.session_id}</div>
+                  </div>
+                </div>
+              )}
           </div>
         )}
 

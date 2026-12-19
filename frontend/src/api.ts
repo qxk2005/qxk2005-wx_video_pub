@@ -46,11 +46,12 @@ export const api = {
     request<{ valid: boolean; account: Account; message: string }>(`/api/accounts/${id}/check`, {
       method: 'POST',
     }),
-  startQrLogin: (params?: { account_id?: string; name?: string; is_default?: boolean }) => {
+  startQrLogin: (params?: { account_id?: string; name?: string; is_default?: boolean; mode?: 'http' | 'browser' }) => {
     const qs = new URLSearchParams()
     if (params?.account_id) qs.set('account_id', params.account_id)
     if (params?.name) qs.set('name', params.name)
     if (params?.is_default) qs.set('is_default', 'true')
+    if (params?.mode) qs.set('mode', params.mode)
     return request<{ session: LoginSession }>(`/api/accounts/login/start?${qs.toString()}`, {
       method: 'POST',
     })

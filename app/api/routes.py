@@ -89,13 +89,15 @@ def api_start_qr_login(
     account_id: Optional[str] = None,
     name: Optional[str] = None,
     is_default: bool = False,
-    headless: bool = False,
+    headless: bool = True,
+    mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     session = account_service.login_manager.start_session(
         account_id=account_id,
         name=name,
         is_default=is_default,
         headless=headless,
+        mode=mode,
     )
     return {"session": session}
 

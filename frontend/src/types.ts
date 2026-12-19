@@ -14,8 +14,11 @@ export interface Account {
 
 export interface LoginSession {
   session_id: string
-  status: 'starting' | 'waiting_scan' | 'succeeded' | 'failed' | 'cancelled'
+  mode?: 'http' | 'browser'
+  status: 'starting' | 'waiting_scan' | 'scanned' | 'succeeded' | 'failed' | 'cancelled'
   message: string
+  qr_ready?: boolean
+  qr_image_url?: string
   account?: Account | null
   error?: string | null
   created_at: string
