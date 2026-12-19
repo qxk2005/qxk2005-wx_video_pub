@@ -122,6 +122,16 @@ export function DraftsPage({ onNotify, onGoTasks }: Props) {
                         {d.source === 'mcp' ? <Bot className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
                         {d.source === 'mcp' ? 'Codex / MCP' : 'WebUI'}
                       </span>
+                      {(d.declaration_tag_type === 1 || (d.declaration_tag_type == null && d.ai_generated)) && (
+                        <span className="rounded-lg bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700">
+                          含AI生成内容
+                        </span>
+                      )}
+                      {d.original && (
+                        <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                          声明原创
+                        </span>
+                      )}
                       <span className="text-xs text-slate-400">#{d.id} · {d.updated_at}</span>
                     </div>
                     <h3 className="text-base font-semibold text-slate-900">

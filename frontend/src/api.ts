@@ -134,6 +134,16 @@ export const api = {
     if (accountId) qs.set('account_id', accountId)
     return request<{ items: BgmItem[] }>(`/api/tools/bgm?${qs.toString()}`)
   },
+  getDeclarations: (accountId?: string) => {
+    const qs = new URLSearchParams()
+    if (accountId) qs.set('account_id', accountId)
+    const s = qs.toString()
+    return request<{
+      default_ai_generated: boolean
+      content_declarations: Array<{ tag_type: number; tag_name: string; preview_name: string }>
+      original_categories: Array<{ original_type: number; display_name: string; support_media_types: number[] }>
+    }>(`/api/tools/declarations${s ? `?${s}` : ''}`)
+  },
 
   // Settings & MCP
   getSettings: () => request<{ settings: Settings }>('/api/settings'),

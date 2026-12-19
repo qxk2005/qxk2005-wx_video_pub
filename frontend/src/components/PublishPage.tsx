@@ -1,7 +1,17 @@
-import { useState } from 'react'
-import { Film, Image as ImageIcon, MapPin, Music, Send, Save, Upload, X, Search } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Film, Image as ImageIcon, MapPin, Music, Send, Save, Upload, X, Search, Sparkles } from 'lucide-react'
 import { api } from '../api'
 import type { Account, BgmItem } from '../types'
+
+const DEFAULT_DECLARATION_TAGS = [
+  { tag_type: 1, tag_name: '含AI生成内容' },
+  { tag_type: 0, tag_name: '无需标注' },
+  { tag_type: 3, tag_name: '内容为虚构剧情，仅供娱乐' },
+  { tag_type: 8, tag_name: '个人观点，仅供参考' },
+  { tag_type: 2, tag_name: '内容包含营销广告' },
+  { tag_type: 5, tag_name: '内容为自行拍摄' },
+  { tag_type: 7, tag_name: '内容为转载' },
+]
 
 interface Props {
   accounts: Account[]
@@ -25,6 +35,18 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
   const [schedule, setSchedule] = useState('')
   const [musicId, setMusicId] = useState('')
   const [waitClip, setWaitClip] = useState(true)
+  // 内容声明（全局默认勾选 1=含AI生成内容）与原创声明
+  const [declarationTagType, setDeclarationTagType] = useState<number>(1)
+  const [repostSource, setRepostSource] = useState('')
+  const [original, setOriginal] = useState(false)
+  const [originalType, setOriginalType] = useState<number>(3)
+  const [declarationTags, setDeclarationTags] = useState(DEFAULT_DECLARATION_TAGS)
+  const [originalCategories, setOriginalCategories] = useState<
+    Array<{ original_type: number; display_name: string; support_media_types: number[] }>
+  >([
+    { original_type: 3, display_name: '知识', support_media_types: [2, 4] },
+    { original_type: 24, display_name: '生活', support_media_types: [2, 4] },
+  ])
 
   const [uploading, setUploading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -35,6 +57,21 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
   const [bgmResults, setBgmResults] = useState<BgmItem[]>([])
 
   const accountId = selectedAccountId || accounts[0]?.id || ''
+
+  useEffect(() => {
+    if (!accountId) return
+    api
+      .getDeclarations(accountId)
+      .then((res) => {
+        if (res.content_declarations?.length) {
+          setDeclarationTags(res.content_declarations)
+        }
+        if (res.original_categories?.length) {
+          setOriginalCategories(res.original_categories)
+        }
+      })
+      .catch(() => {})
+  }, [accountId])
 
   const parseTopics = () =>
     topicsText
@@ -110,6 +147,11 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
         schedule: schedule.trim() || null,
         music_id: musicId.trim() || null,
         wait_clip: waitClip,
+        ai_generated: declarationTagType === 1,
+        declaration_tag_type: declarationTagType,
+        repost_source: declarationTagType === 7 ? repostSource.trim() || null : null,
+        original,
+        original_type: original ? originalType : null,
         source: 'webui',
         status: 'draft',
       })
@@ -155,6 +197,11 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
           location: location.trim() || null,
           schedule: schedule.trim() || null,
           wait_clip: waitClip,
+          ai_generated: declarationTagType === 1,
+          declaration_tag_type: declarationTagType,
+          repost_source: declarationTagType === 7 ? repostSource.trim() || null : null,
+          original,
+          original_type: original ? originalType : null,
           source: 'webui',
         })
       } else {
@@ -167,6 +214,11 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
           location: location.trim() || null,
           schedule: schedule.trim() || null,
           music_id: musicId.trim() || null,
+          ai_generated: declarationTagType === 1,
+          declaration_tag_type: declarationTagType,
+          repost_source: declarationTagType === 7 ? repostSource.trim() || null : null,
+          original,
+          original_type: original ? originalType : null,
           source: 'webui',
         })
       }
@@ -486,6 +538,71 @@ export function PublishPage({ accounts, selectedAccountId, onNotify, onGoTasks, 
             )}
           </div>
         )}
+
+        {/* 内容声明与原创声明 */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
+            <Sparkles className="h-4 w-4 text-emerald-600" />
+            内容声明与原创设置
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                内容声明（默认勾选「含AI生成内容」）
+              </label>
+              <select
+                value={declarationTagType}
+                onChange={(e) => setDeclarationTagType(Number(e.target.value))}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+              >
+                {declarationTags.map((t) => (
+                  <option key={t.tag_type} value={t.tag_type}>
+                    {t.tag_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col justify-end gap-2">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={original}
+                  onChange={(e) => setOriginal(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                声明原创
+              </label>
+              {original && (
+                <select
+                  value={originalType}
+                  onChange={(e) => setOriginalType(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none"
+                >
+                  {originalCategories.map((c) => (
+                    <option key={c.original_type} value={c.original_type}>
+                      原创分类：{c.display_name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+
+          {declarationTagType === 7 && (
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                转载来源说明
+              </label>
+              <input
+                value={repostSource}
+                onChange={(e) => setRepostSource(e.target.value)}
+                placeholder="填写转载来源，例如视频链接或原账号名"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
 
         {mediaType === 'video' && (
           <label className="inline-flex items-center gap-2 text-sm text-slate-600 cursor-pointer">

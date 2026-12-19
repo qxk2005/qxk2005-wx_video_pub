@@ -950,6 +950,45 @@ class ChannelsPublisher:
         )["data"]
         return data["traceKey"]
 
+    def get_object_tag_list(self, source: int = 1) -> Dict[str, Any]:
+        """获取内容声明标签列表（如 tagType=1 含AI生成内容、3虚构剧情、8个人观点等）及实时 tagKey。"""
+        return self._post_json(
+            "/post/finder_get_object_tag_list",
+            self._common_body({"source": int(source)}),
+            referer=CREATE_PAGE,
+            use_micro=True,
+        )["data"]
+
+    def build_tag_info(
+        self,
+        *,
+        ai_generated: bool = False,
+        declaration_tag_type: Optional[int] = None,
+        repost_source: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """根据声明参数构造 post_create 所需的 tagInfo 对象。"""
+        if declaration_tag_type is not None:
+            tag_type = int(declaration_tag_type)
+        elif ai_generated:
+            tag_type = 1  # 含AI生成内容
+        else:
+            return None
+
+        if tag_type == 0:
+            return None
+
+        data = self.get_object_tag_list(source=1)
+        tag_key = (data.get("tagKey") or "").strip()
+        if not tag_key:
+            raise RuntimeError(f"未获取到内容声明 tagKey: {data}")
+        tag_info: Dict[str, Any] = {
+            "tagType": tag_type,
+            "tagKey": tag_key,
+        }
+        if tag_type == 7 and repost_source and repost_source.strip():
+            tag_info["repostSource"] = repost_source.strip()
+        return tag_info
+
     def post_list(
         self,
         page_size: int = 10,
@@ -1429,6 +1468,9 @@ class ChannelsPublisher:
         md5sum: Optional[str] = None,
         location: Optional[Dict[str, Any]] = None,
         effective_time: Optional[int] = None,
+        tag_info: Optional[Dict[str, Any]] = None,
+        original: bool = False,
+        original_type: Optional[int] = None,
     ) -> Dict[str, Any]:
         topics = topics or []
         draft_id = clip_ticket.get("draftId") or clip_ticket.get("clipKey") or ""
@@ -1527,6 +1569,17 @@ class ChannelsPublisher:
         if effective_time:
             body["effectiveTime"] = int(effective_time)
 
+        # 内容声明（如 tagType=1 含AI生成内容）
+        if tag_info:
+            body["tagInfo"] = tag_info
+
+        # 原创声明（Original_Flag = 1）
+        if original:
+            body["originalFlag"] = 1
+            body["postFlag"] = int(body.get("postFlag", 0)) | 1
+            if original_type is not None:
+                body["originalType"] = int(original_type)
+
         return self._post_json(
             "/post/post_create",
             body,
@@ -1547,6 +1600,9 @@ class ChannelsPublisher:
         location: Optional[Dict[str, Any]] = None,
         effective_time: Optional[int] = None,
         music_id: Optional[Union[str, int]] = None,
+        tag_info: Optional[Dict[str, Any]] = None,
+        original: bool = False,
+        original_type: Optional[int] = None,
     ) -> Dict[str, Any]:
         """图文发布：mediaType=2 + finderNewlifeDesc。"""
         topics = topics or []
@@ -1617,6 +1673,15 @@ class ChannelsPublisher:
         if effective_time:
             body["effectiveTime"] = int(effective_time)
 
+        if tag_info:
+            body["tagInfo"] = tag_info
+
+        if original:
+            body["originalFlag"] = 1
+            body["postFlag"] = int(body.get("postFlag", 0)) | 1
+            if original_type is not None:
+                body["originalType"] = int(original_type)
+
         return self._post_json(
             "/post/post_create",
             body,
@@ -1634,6 +1699,11 @@ class ChannelsPublisher:
         location: LocationConfig = None,
         schedule: ScheduleConfig = None,
         music_id: Optional[Union[str, int]] = None,
+        ai_generated: bool = False,
+        declaration_tag_type: Optional[int] = None,
+        repost_source: Optional[str] = None,
+        original: bool = False,
+        original_type: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         发布图文（finderNewLifeCreate）。
@@ -1748,6 +1818,15 @@ class ChannelsPublisher:
             logger.info("[5/5] post_create (图文) ...")
             if music_id is not None and str(music_id).strip():
                 logger.info("music_id=%s", music_id)
+            tag_info = self.build_tag_info(
+                ai_generated=ai_generated,
+                declaration_tag_type=declaration_tag_type,
+                repost_source=repost_source,
+            )
+            if tag_info:
+                logger.info("内容声明 tagInfo.tagType=%s", tag_info.get("tagType"))
+            if original:
+                logger.info("声明原创 original=True original_type=%s", original_type)
             create_ts = int(time.time())
             resp = self.post_create_image(
                 media_list=media_list,
@@ -1760,6 +1839,9 @@ class ChannelsPublisher:
                 location=loc_obj,
                 effective_time=effective_time,
                 music_id=music_id,
+                tag_info=tag_info,
+                original=original,
+                original_type=original_type,
             )
             _step_done()
             logger.info("发布结果: %s", json.dumps(resp, ensure_ascii=False)[:1000])
@@ -1812,6 +1894,11 @@ class ChannelsPublisher:
         location: LocationConfig = None,
         schedule: ScheduleConfig = None,
         cover_path: Optional[str] = None,
+        ai_generated: bool = False,
+        declaration_tag_type: Optional[int] = None,
+        repost_source: Optional[str] = None,
+        original: bool = False,
+        original_type: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Args:
@@ -1996,6 +2083,15 @@ class ChannelsPublisher:
                 logger.info(
                     "横版 %sx%s -> cardShowStyle=2 + shareCoverUrl", final_w, final_h
                 )
+            tag_info = self.build_tag_info(
+                ai_generated=ai_generated,
+                declaration_tag_type=declaration_tag_type,
+                repost_source=repost_source,
+            )
+            if tag_info:
+                logger.info("内容声明 tagInfo.tagType=%s", tag_info.get("tagType"))
+            if original:
+                logger.info("声明原创 original=True original_type=%s", original_type)
             create_ts = int(time.time())
             resp = self.post_create(
                 video_url=final_url,
@@ -2016,6 +2112,9 @@ class ChannelsPublisher:
                 md5sum=md5sum,
                 location=loc_obj,
                 effective_time=effective_time,
+                tag_info=tag_info,
+                original=original,
+                original_type=original_type,
             )
             _step_done()
             logger.info("发布结果: %s", json.dumps(resp, ensure_ascii=False)[:1000])

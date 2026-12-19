@@ -244,10 +244,15 @@ def publish_video(
     location: Optional[str] = None,
     schedule: Optional[str] = None,
     wait_clip: bool = True,
+    ai_generated: bool = True,
+    declaration_tag_type: Optional[int] = None,
+    repost_source: Optional[str] = None,
+    original: bool = False,
+    original_type: Optional[int] = None,
     account_id: Optional[str] = None,
     wait_result: bool = True,
 ) -> Dict[str, Any]:
-    """发布视频到微信视频号。
+    """发布视频到微信视频号（默认勾选「含AI生成内容」内容声明）。
 
     参数:
     - video_path: 本地 MP4 绝对路径或 http(s) 视频 URL
@@ -258,6 +263,11 @@ def publish_video(
     - location: 位置关键词（如 "北京市" 或 "咖啡厅"），不传则不显示位置
     - schedule: 定时发布时间（如 "2026-12-20 18:00" 或 Unix 时间戳），不传则立即发布
     - wait_clip: 是否等待视频号裁剪完成（默认 True）
+    - ai_generated: 是否勾选「含AI生成内容」声明（默认 True；如非AI内容可传 False 取消）
+    - declaration_tag_type: 可选内容声明枚举，传入时覆盖 ai_generated（0=无需标注, 1=含AI生成内容, 2=营销广告, 3=虚构剧情, 5=自行拍摄, 7=转载, 8=个人观点）
+    - repost_source: 当 declaration_tag_type=7(转载) 时的转载来源说明
+    - original: 是否声明原创（默认 False）
+    - original_type: 原创分类 ID（如 3=知识、24=生活，可用 get_declaration_options 查询全部 24 个分类）
     - account_id: 账号 ID，不传则使用默认账号
     - wait_result: 是否等待发布完成返回结果（False 则后台异步执行并返回 task_id）
     """
@@ -270,6 +280,11 @@ def publish_video(
         location=location,
         schedule=schedule,
         wait_clip=wait_clip,
+        ai_generated=ai_generated,
+        declaration_tag_type=declaration_tag_type,
+        repost_source=repost_source,
+        original=original,
+        original_type=original_type,
         account_id=account_id,
         source="mcp",
         wait=wait_result,
@@ -285,10 +300,15 @@ def publish_images(
     location: Optional[str] = None,
     schedule: Optional[str] = None,
     music_id: Optional[str] = None,
+    ai_generated: bool = True,
+    declaration_tag_type: Optional[int] = None,
+    repost_source: Optional[str] = None,
+    original: bool = False,
+    original_type: Optional[int] = None,
     account_id: Optional[str] = None,
     wait_result: bool = True,
 ) -> Dict[str, Any]:
-    """发布图文到微信视频号。
+    """发布图文到微信视频号（默认勾选「含AI生成内容」内容声明）。
 
     参数:
     - image_paths: 图片本地路径或 http(s) URL 列表（1-18张，JPEG/PNG）
@@ -298,6 +318,11 @@ def publish_images(
     - location: 位置关键词（可选）
     - schedule: 定时发布时间（可选）
     - music_id: 图文配乐的 listenId 或 musicSid（可用 search_bgm 查询）
+    - ai_generated: 是否勾选「含AI生成内容」声明（默认 True；如非AI内容可传 False 取消）
+    - declaration_tag_type: 可选内容声明枚举，传入时覆盖 ai_generated（0=无需标注, 1=含AI生成内容, 2=营销广告, 3=虚构剧情, 5=自行拍摄, 7=转载, 8=个人观点）
+    - repost_source: 当 declaration_tag_type=7(转载) 时的转载来源说明
+    - original: 是否声明原创（默认 False）
+    - original_type: 原创分类 ID（可用 get_declaration_options 查询）
     - account_id: 账号 ID，不传则使用默认账号
     - wait_result: 是否等待发布完成返回结果
     """
@@ -309,6 +334,11 @@ def publish_images(
         location=location,
         schedule=schedule,
         music_id=music_id,
+        ai_generated=ai_generated,
+        declaration_tag_type=declaration_tag_type,
+        repost_source=repost_source,
+        original=original,
+        original_type=original_type,
         account_id=account_id,
         source="mcp",
         wait=wait_result,
@@ -328,10 +358,15 @@ def create_draft(
     location: Optional[str] = None,
     schedule: Optional[str] = None,
     music_id: Optional[str] = None,
+    ai_generated: bool = True,
+    declaration_tag_type: Optional[int] = None,
+    repost_source: Optional[str] = None,
+    original: bool = False,
+    original_type: Optional[int] = None,
     account_id: Optional[str] = None,
     pending_approval: bool = False,
 ) -> Dict[str, Any]:
-    """创建本地视频或图文草稿（不会立即发布，可在 WebUI 中预览和确认发布）。
+    """创建本地视频或图文草稿（默认勾选「含AI生成内容」声明，可在 WebUI 中预览和确认发布）。
 
     media_type 必须为 "video" 或 "images"。
     """
@@ -353,6 +388,11 @@ def create_draft(
             "location": location,
             "schedule": schedule,
             "music_id": music_id,
+            "ai_generated": ai_generated,
+            "declaration_tag_type": declaration_tag_type,
+            "repost_source": repost_source,
+            "original": original,
+            "original_type": original_type,
         }
     )
     return {"draft": draft}
@@ -457,3 +497,9 @@ def search_bgm(
         page_size=page_size,
         account_id=account_id,
     )
+
+
+@tracked_tool()
+def get_declaration_options(account_id: Optional[str] = None) -> Dict[str, Any]:
+    """获取当前账号可用的内容声明选项（含 AI 生成内容、虚构剧情、个人观点、转载等）及原创声明分类列表。"""
+    return publisher_service.get_declaration_options(account_id=account_id)

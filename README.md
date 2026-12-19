@@ -90,14 +90,14 @@ url = "http://127.0.0.1:8765/mcp"
 | 账号 | `check_account_status` | 在线校验账号 Cookie 是否有效 |
 | 扫码 | `start_login_qr` | 无头获取视频号登录二维码，通过 MCP 直接回传 PNG 图片（`ImageContent`）与终端字符画二维码 |
 | 扫码 | `check_login_status` / `cancel_login_qr` | 长轮询等待用户扫码确认并自动保存新 Cookie / 取消登录会话 |
-| 发布 | `publish_video` | 发布视频（支持本地路径/URL、短标题、封面、话题、位置、定时） |
-| 发布 | `publish_images` | 发布图文（1-18张图、标题、正文、话题、位置、配乐、定时） |
+| 发布 | `publish_video` | 发布视频（支持本地路径/URL、短标题、封面、话题、位置、定时；**默认勾选「含AI生成内容」声明**，支持其他内容声明与原创声明） |
+| 发布 | `publish_images` | 发布图文（1-18张图、标题、正文、话题、位置、配乐、定时；**默认勾选「含AI生成内容」声明**，支持其他内容声明与原创声明） |
 | 草稿 | `create_draft` / `list_drafts` / `publish_draft` / `delete_draft` | 本地草稿箱与待审核草稿管理 |
 | 作品 | `list_posts` | 查询已发布作品列表及基础互动数据 |
 | 作品 | `update_post_visibility` | 修改作品可见范围（1公开 / 2仅粉丝 / 3仅自己） |
 | 作品 | `get_post_short_link` | 获取作品短链（`https://weixin.qq.com/sph/...`） |
 | 任务 | `list_tasks` / `get_task_status` | 查询发布任务进度、日志与结果 |
-| 辅助 | `search_location` / `search_bgm` | 搜索视频号位置与图文配乐 |
+| 辅助 | `search_location` / `search_bgm` / `get_declaration_options` | 搜索视频号位置、图文配乐，及查询官方内容声明/原创分类列表 |
 
 ## 目录结构
 

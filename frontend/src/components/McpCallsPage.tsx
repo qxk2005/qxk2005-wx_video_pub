@@ -42,6 +42,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_task_status: '查询任务进度',
   search_location: '搜索地理位置',
   search_bgm: '搜索图文配乐',
+  get_declaration_options: '查询内容与原创声明选项',
 }
 
 function formatDuration(ms?: number | null): string {

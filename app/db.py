@@ -120,6 +120,19 @@ def init_db() -> None:
             "INSERT OR IGNORE INTO settings (key, value) VALUES ('require_approval_for_mcp', 'false')"
         )
 
+        # 平滑迁移 drafts 表新增的声明字段（兼容已有数据库）
+        existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(drafts)").fetchall()}
+        migrations = [
+            ("ai_generated", "INTEGER DEFAULT 1"),
+            ("declaration_tag_type", "INTEGER"),
+            ("repost_source", "TEXT"),
+            ("original", "INTEGER DEFAULT 0"),
+            ("original_type", "INTEGER"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE drafts ADD COLUMN {col_name} {col_def}")
+
 
 def _cookie_preview(cookie: str) -> str:
     if not cookie:
@@ -295,6 +308,7 @@ def delete_account(account_id: str) -> bool:
 # ---- Drafts ----
 
 def _row_to_draft(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = set(row.keys())
     return {
         "id": row["id"],
         "account_id": row["account_id"],
@@ -312,6 +326,11 @@ def _row_to_draft(row: sqlite3.Row) -> Dict[str, Any]:
         "schedule": row["schedule"],
         "music_id": row["music_id"],
         "wait_clip": bool(row["wait_clip"]),
+        "ai_generated": bool(row["ai_generated"]) if "ai_generated" in keys and row["ai_generated"] is not None else True,
+        "declaration_tag_type": row["declaration_tag_type"] if "declaration_tag_type" in keys else None,
+        "repost_source": row["repost_source"] if "repost_source" in keys else None,
+        "original": bool(row["original"]) if "original" in keys and row["original"] is not None else False,
+        "original_type": row["original_type"] if "original_type" in keys else None,
         "published_task_id": row["published_task_id"],
         "publish_result": json.loads(row["publish_result_json"]) if row["publish_result_json"] else None,
         "created_at": row["created_at"],
@@ -330,8 +349,10 @@ def create_draft(data: Dict[str, Any]) -> Dict[str, Any]:
             INSERT INTO drafts (
                 id, account_id, media_type, source, status, title, short_title,
                 description, topics_json, video_path, cover_path, image_paths_json,
-                location_json, schedule, music_id, wait_clip, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                location_json, schedule, music_id, wait_clip,
+                ai_generated, declaration_tag_type, repost_source, original, original_type,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 did,
@@ -350,6 +371,11 @@ def create_draft(data: Dict[str, Any]) -> Dict[str, Any]:
                 schedule,
                 data.get("music_id"),
                 1 if data.get("wait_clip", True) else 0,
+                1 if data.get("ai_generated", True) else 0,
+                data.get("declaration_tag_type"),
+                data.get("repost_source"),
+                1 if data.get("original", False) else 0,
+                data.get("original_type"),
                 ts,
                 ts,
             ),
@@ -391,6 +417,9 @@ def update_draft(draft_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any
         "music_id",
         "status",
         "published_task_id",
+        "declaration_tag_type",
+        "repost_source",
+        "original_type",
     }
     for k, v in patch.items():
         if k in simple_cols:
@@ -405,6 +434,10 @@ def update_draft(draft_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any
             col_map["schedule"] = str(v) if v is not None and str(v).strip() != "" else None
         elif k == "wait_clip":
             col_map["wait_clip"] = 1 if v else 0
+        elif k == "ai_generated":
+            col_map["ai_generated"] = 1 if v else 0
+        elif k == "original":
+            col_map["original"] = 1 if v else 0
         elif k == "publish_result":
             col_map["publish_result_json"] = json.dumps(v, ensure_ascii=False) if v is not None else None
 

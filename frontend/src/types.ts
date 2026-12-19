@@ -38,6 +38,11 @@ export interface Draft {
   schedule?: string | null
   music_id?: string | null
   wait_clip: boolean
+  ai_generated: boolean
+  declaration_tag_type?: number | null
+  repost_source?: string | null
+  original: boolean
+  original_type?: number | null
   published_task_id?: string | null
   publish_result?: Record<string, unknown> | null
   created_at: string

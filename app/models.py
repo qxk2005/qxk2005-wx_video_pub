@@ -42,6 +42,11 @@ class DraftPayload(BaseModel):
     schedule: Optional[Union[str, int, float]] = None
     music_id: Optional[str] = None
     wait_clip: bool = True
+    ai_generated: bool = True
+    declaration_tag_type: Optional[int] = None
+    repost_source: Optional[str] = None
+    original: bool = False
+    original_type: Optional[int] = None
     source: Literal["webui", "mcp"] = "webui"
     status: Literal["draft", "pending_approval"] = "draft"
 
@@ -59,6 +64,11 @@ class DraftUpdateRequest(BaseModel):
     schedule: Optional[Union[str, int, float]] = None
     music_id: Optional[str] = None
     wait_clip: Optional[bool] = None
+    ai_generated: Optional[bool] = None
+    declaration_tag_type: Optional[int] = None
+    repost_source: Optional[str] = None
+    original: Optional[bool] = None
+    original_type: Optional[int] = None
     status: Optional[str] = None
 
 
@@ -72,6 +82,11 @@ class PublishVideoRequest(BaseModel):
     location: Optional[Union[str, bool, Dict[str, Any]]] = None
     schedule: Optional[Union[str, int, float]] = None
     wait_clip: bool = True
+    ai_generated: bool = True
+    declaration_tag_type: Optional[int] = None
+    repost_source: Optional[str] = None
+    original: bool = False
+    original_type: Optional[int] = None
     draft_id: Optional[str] = None
     source: Literal["webui", "mcp"] = "webui"
 
@@ -85,6 +100,11 @@ class PublishImagesRequest(BaseModel):
     location: Optional[Union[str, bool, Dict[str, Any]]] = None
     schedule: Optional[Union[str, int, float]] = None
     music_id: Optional[str] = None
+    ai_generated: bool = True
+    declaration_tag_type: Optional[int] = None
+    repost_source: Optional[str] = None
+    original: bool = False
+    original_type: Optional[int] = None
     draft_id: Optional[str] = None
     source: Literal["webui", "mcp"] = "webui"
 

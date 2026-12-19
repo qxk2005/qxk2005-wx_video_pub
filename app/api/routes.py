@@ -168,6 +168,11 @@ def api_publish_video(req: PublishVideoRequest) -> Dict[str, Any]:
             location=req.location,
             schedule=req.schedule,
             wait_clip=req.wait_clip,
+            ai_generated=req.ai_generated,
+            declaration_tag_type=req.declaration_tag_type,
+            repost_source=req.repost_source,
+            original=req.original,
+            original_type=req.original_type,
             account_id=req.account_id,
             draft_id=req.draft_id,
             source=req.source,
@@ -188,6 +193,11 @@ def api_publish_images(req: PublishImagesRequest) -> Dict[str, Any]:
             location=req.location,
             schedule=req.schedule,
             music_id=req.music_id,
+            ai_generated=req.ai_generated,
+            declaration_tag_type=req.declaration_tag_type,
+            repost_source=req.repost_source,
+            original=req.original,
+            original_type=req.original_type,
             account_id=req.account_id,
             draft_id=req.draft_id,
             source=req.source,
@@ -381,6 +391,14 @@ def api_search_bgm(
             page_size=page_size,
             account_id=account_id,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/tools/declarations")
+def api_get_declarations(account_id: Optional[str] = None) -> Dict[str, Any]:
+    try:
+        return publisher_service.get_declaration_options(account_id=account_id)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

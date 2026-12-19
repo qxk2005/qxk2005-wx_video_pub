@@ -131,6 +131,11 @@ def _execute_task(task_id: str, mcp_call_id: Optional[str] = None) -> Dict[str, 
                 location=payload.get("location"),
                 schedule=payload.get("schedule"),
                 wait_clip=bool(payload.get("wait_clip", True)),
+                ai_generated=bool(payload.get("ai_generated", True)),
+                declaration_tag_type=payload.get("declaration_tag_type"),
+                repost_source=payload.get("repost_source"),
+                original=bool(payload.get("original", False)),
+                original_type=payload.get("original_type"),
             )
         elif media_type == "images":
             result = pub.publish_images(
@@ -141,6 +146,11 @@ def _execute_task(task_id: str, mcp_call_id: Optional[str] = None) -> Dict[str, 
                 location=payload.get("location"),
                 schedule=payload.get("schedule"),
                 music_id=payload.get("music_id") or None,
+                ai_generated=bool(payload.get("ai_generated", True)),
+                declaration_tag_type=payload.get("declaration_tag_type"),
+                repost_source=payload.get("repost_source"),
+                original=bool(payload.get("original", False)),
+                original_type=payload.get("original_type"),
             )
         else:
             raise ValueError(f"不支持的媒体类型: {media_type}")
@@ -199,6 +209,11 @@ def submit_video_publish(
     location: Optional[Union[str, bool, Dict[str, Any]]] = None,
     schedule: Optional[Union[str, int, float]] = None,
     wait_clip: bool = True,
+    ai_generated: bool = True,
+    declaration_tag_type: Optional[int] = None,
+    repost_source: Optional[str] = None,
+    original: bool = False,
+    original_type: Optional[int] = None,
     account_id: Optional[str] = None,
     draft_id: Optional[str] = None,
     source: str = "webui",
@@ -221,6 +236,11 @@ def submit_video_publish(
                 "location": location,
                 "schedule": schedule,
                 "wait_clip": wait_clip,
+                "ai_generated": ai_generated,
+                "declaration_tag_type": declaration_tag_type,
+                "repost_source": repost_source,
+                "original": original,
+                "original_type": original_type,
             }
         )
         return {
@@ -243,6 +263,11 @@ def submit_video_publish(
         "location": location,
         "schedule": schedule,
         "wait_clip": wait_clip,
+        "ai_generated": ai_generated,
+        "declaration_tag_type": declaration_tag_type,
+        "repost_source": repost_source,
+        "original": original,
+        "original_type": original_type,
     }
     task = db.create_task(
         account_id=acc["id"],
@@ -273,6 +298,11 @@ def submit_images_publish(
     location: Optional[Union[str, bool, Dict[str, Any]]] = None,
     schedule: Optional[Union[str, int, float]] = None,
     music_id: Optional[str] = None,
+    ai_generated: bool = True,
+    declaration_tag_type: Optional[int] = None,
+    repost_source: Optional[str] = None,
+    original: bool = False,
+    original_type: Optional[int] = None,
     account_id: Optional[str] = None,
     draft_id: Optional[str] = None,
     source: str = "webui",
@@ -294,6 +324,11 @@ def submit_images_publish(
                 "location": location,
                 "schedule": schedule,
                 "music_id": music_id,
+                "ai_generated": ai_generated,
+                "declaration_tag_type": declaration_tag_type,
+                "repost_source": repost_source,
+                "original": original,
+                "original_type": original_type,
             }
         )
         return {
@@ -315,6 +350,11 @@ def submit_images_publish(
         "location": location,
         "schedule": schedule,
         "music_id": music_id,
+        "ai_generated": ai_generated,
+        "declaration_tag_type": declaration_tag_type,
+        "repost_source": repost_source,
+        "original": original,
+        "original_type": original_type,
     }
     task = db.create_task(
         account_id=acc["id"],
@@ -368,6 +408,11 @@ def publish_draft(
             location=draft.get("location"),
             schedule=draft.get("schedule"),
             wait_clip=bool(draft.get("wait_clip", True)),
+            ai_generated=bool(draft.get("ai_generated", True)),
+            declaration_tag_type=draft.get("declaration_tag_type"),
+            repost_source=draft.get("repost_source"),
+            original=bool(draft.get("original", False)),
+            original_type=draft.get("original_type"),
             account_id=draft.get("account_id"),
             draft_id=draft_id,
             source=source,
@@ -386,6 +431,11 @@ def publish_draft(
             location=draft.get("location"),
             schedule=draft.get("schedule"),
             music_id=draft.get("music_id"),
+            ai_generated=bool(draft.get("ai_generated", True)),
+            declaration_tag_type=draft.get("declaration_tag_type"),
+            repost_source=draft.get("repost_source"),
+            original=bool(draft.get("original", False)),
+            original_type=draft.get("original_type"),
             account_id=draft.get("account_id"),
             draft_id=draft_id,
             source=source,
@@ -533,4 +583,33 @@ def search_bgm(
         "query": query,
         "type": actual_type,
         "items": items,
+    }
+
+
+def get_declaration_options(account_id: Optional[str] = None) -> Dict[str, Any]:
+    """获取当前账号可用的内容声明选项（含 AI 生成内容）及原创声明分类列表。"""
+    acc, pub = _get_publisher(account_id)
+    auth = pub.auth_data()
+    tag_data = pub.get_object_tag_list(source=1)
+    tags = [
+        {
+            "tag_type": t.get("tagType"),
+            "tag_name": t.get("tagName") or "",
+            "preview_name": t.get("previewTagName") or "",
+        }
+        for t in (tag_data.get("tags") or [])
+    ]
+    original_categories = [
+        {
+            "original_type": it.get("originalType"),
+            "display_name": it.get("displayName") or "",
+            "support_media_types": it.get("supportMediaTypes") or [],
+        }
+        for it in ((auth.get("originInfo") or {}).get("items") or [])
+    ]
+    return {
+        "account_id": acc["id"],
+        "default_ai_generated": True,
+        "content_declarations": tags,
+        "original_categories": original_categories,
     }
