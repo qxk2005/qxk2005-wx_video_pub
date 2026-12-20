@@ -126,6 +126,26 @@ def api_cancel_qr_login(session_id: str) -> Dict[str, Any]:
     return {"cancelled": True}
 
 
+@router.get("/accounts/fast-login/available")
+def api_fast_login_available() -> Dict[str, Any]:
+    probe = account_service.probe_mac_fast_login()
+    return {
+        "available": bool(probe),
+        "nickname": (probe or {}).get("nickname", ""),
+        "port": (probe or {}).get("port"),
+    }
+
+
+@router.get("/keepalive/status")
+def api_keepalive_status() -> Dict[str, Any]:
+    return {"keepalive": account_service.keepalive_manager.get_status()}
+
+
+@router.post("/keepalive/run")
+def api_keepalive_run() -> Dict[str, Any]:
+    return {"keepalive": account_service.keepalive_manager.run_once()}
+
+
 # ---- Uploads ----
 
 @router.post("/uploads")

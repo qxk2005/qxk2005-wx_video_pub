@@ -89,7 +89,8 @@ url = "http://127.0.0.1:8765/mcp"
 | 账号 | `list_accounts` | 列出已保存的所有视频号账号与状态 |
 | 账号 | `check_account_status` | 在线校验账号 Cookie 是否有效 |
 | 扫码 | `start_login_qr` | 纯 HTTP 官方协议获取视频号登录二维码（无需启动浏览器，约 0.5 秒出码，支持最多 3 个会话并行），回传 PNG 图片与终端字符画二维码 |
-| 扫码 | `check_login_status` / `cancel_login_qr` | 长轮询等待用户扫码确认并自动保存新 Cookie / 取消登录会话 |
+| 扫码 | `start_fast_login` | 通过本机已登录的 Mac 桌面微信发起**免扫码一键快捷登录**（单手机无需扫码） |
+| 扫码 | `check_login_status` / `cancel_login_qr` | 长轮询等待用户扫码/一键确认并自动保存新 Cookie / 取消登录会话 |
 | 发布 | `publish_video` | 发布视频（支持本地路径/URL、短标题、封面、话题、位置、定时；**默认勾选「含AI生成内容」声明**，支持其他内容声明与原创声明） |
 | 发布 | `publish_images` | 发布图文（1-18张图、标题、正文、话题、位置、配乐、定时；**默认勾选「含AI生成内容」声明**，支持其他内容声明与原创声明） |
 | 草稿 | `create_draft` / `list_drafts` / `publish_draft` / `delete_draft` | 本地草稿箱与待审核草稿管理 |

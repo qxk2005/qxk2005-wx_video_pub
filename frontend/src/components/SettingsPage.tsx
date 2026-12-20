@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api'
-import type { Account, LoginSession, McpConfig, Settings } from '../types'
+import type { Account, KeepAliveStatus, LoginSession, McpConfig, Settings } from '../types'
 
 interface Props {
   accounts: Account[]
@@ -30,17 +30,39 @@ export function SettingsPage({
   onNotify,
 }: Props) {
   const [mcpConfig, setMcpConfig] = useState<McpConfig | null>(null)
+  const [keepAlive, setKeepAlive] = useState<KeepAliveStatus | null>(null)
+  const [runningKeepAlive, setRunningKeepAlive] = useState(false)
   const [showCookieForm, setShowCookieForm] = useState(false)
   const [cookieName, setCookieName] = useState('')
   const [cookieInput, setCookieInput] = useState('')
   const [checkingId, setCheckingId] = useState<string | null>(null)
 
-  // Playwright 扫码登录会话
+  // 登录会话
   const [loginSession, setLoginSession] = useState<LoginSession | null>(null)
 
   useEffect(() => {
     api.getMcpConfig().then(setMcpConfig).catch(() => {})
+    api
+      .getKeepAliveStatus()
+      .then((res) => setKeepAlive(res.keepalive))
+      .catch(() => {})
   }, [])
+
+  const handleRunKeepAlive = async () => {
+    setRunningKeepAlive(true)
+    try {
+      const res = await api.runKeepAlive()
+      setKeepAlive(res.keepalive)
+      await onReloadAccounts()
+      onNotify(
+        `保活检测完成：有效 ${res.keepalive.last_summary.valid}，失效 ${res.keepalive.last_summary.expired}`,
+      )
+    } catch (e: any) {
+      onNotify(e.message || '保活检测失败', 'error')
+    } finally {
+      setRunningKeepAlive(false)
+    }
+  }
 
   // 轮询扫码登录状态
   useEffect(() => {
@@ -71,12 +93,12 @@ export function SettingsPage({
     return () => clearInterval(timer)
   }, [loginSession?.session_id, loginSession?.status])
 
-  const handleStartQrLogin = async (accountId?: string, mode: 'http' | 'browser' = 'http') => {
+  const handleStartQrLogin = async (accountId?: string, mode: 'http' | 'fast' | 'browser' = 'http') => {
     try {
       const res = await api.startQrLogin({ account_id: accountId, mode })
       setLoginSession(res.session)
     } catch (e: any) {
-      onNotify(e.message || '启动扫码登录失败', 'error')
+      onNotify(e.message || '启动登录失败', 'error')
     }
   }
 
@@ -167,6 +189,12 @@ export function SettingsPage({
               微信扫码登录
             </button>
             <button
+              onClick={() => handleStartQrLogin(undefined, 'fast')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100"
+            >
+              Mac 微信一键登录
+            </button>
+            <button
               onClick={() => handleStartQrLogin(undefined, 'browser')}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
@@ -181,6 +209,32 @@ export function SettingsPage({
             </button>
           </div>
         </div>
+
+        {/* 自动定时保活状态条 */}
+        {keepAlive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2 text-xs text-slate-600">
+            <div>
+              后台登录态自动保活：
+              <span className="font-medium text-slate-800">
+                {keepAlive.enabled ? `已开启（每 ${keepAlive.interval_minutes} 分钟自动续期检测）` : '已关闭'}
+              </span>
+              {keepAlive.last_run_at && (
+                <span className="ml-2 text-slate-400">
+                  上次执行：{keepAlive.last_run_at}（有效 {keepAlive.last_summary.valid} / 失效{' '}
+                  {keepAlive.last_summary.expired}）
+                </span>
+              )}
+            </div>
+            <button
+              onClick={handleRunKeepAlive}
+              disabled={runningKeepAlive}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${runningKeepAlive ? 'animate-spin' : ''}`} />
+              立即保活
+            </button>
+          </div>
+        )}
 
         {/* 扫码状态与内嵌二维码面板 */}
         {loginSession && (

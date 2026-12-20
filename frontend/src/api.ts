@@ -2,6 +2,7 @@ import type {
   Account,
   BgmItem,
   Draft,
+  KeepAliveStatus,
   LoginSession,
   McpCall,
   McpCallStats,
@@ -46,7 +47,7 @@ export const api = {
     request<{ valid: boolean; account: Account; message: string }>(`/api/accounts/${id}/check`, {
       method: 'POST',
     }),
-  startQrLogin: (params?: { account_id?: string; name?: string; is_default?: boolean; mode?: 'http' | 'browser' }) => {
+  startQrLogin: (params?: { account_id?: string; name?: string; is_default?: boolean; mode?: 'http' | 'fast' | 'browser' }) => {
     const qs = new URLSearchParams()
     if (params?.account_id) qs.set('account_id', params.account_id)
     if (params?.name) qs.set('name', params.name)
@@ -59,6 +60,8 @@ export const api = {
   getQrLogin: (sessionId: string) => request<{ session: LoginSession }>(`/api/accounts/login/${sessionId}`),
   cancelQrLogin: (sessionId: string) =>
     request<{ cancelled: boolean }>(`/api/accounts/login/${sessionId}/cancel`, { method: 'POST' }),
+  getKeepAliveStatus: () => request<{ keepalive: KeepAliveStatus }>('/api/keepalive/status'),
+  runKeepAlive: () => request<{ keepalive: KeepAliveStatus }>('/api/keepalive/run', { method: 'POST' }),
 
   // Upload
   uploadFile: async (file: File) => {

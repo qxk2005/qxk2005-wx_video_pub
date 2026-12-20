@@ -19,6 +19,7 @@ from app import db
 from app.api.routes import router as api_router
 from app.config import FRONTEND_DIST_DIR, HOST, PORT, ensure_dirs
 from app.mcp_server import mcp
+from app.services import account_service
 
 # 创建 Streamable HTTP MCP ASGI 应用（直接处理 /mcp 路径，避免 mount 引起的 307 重定向）
 mcp_http_app = mcp.streamable_http_app(streamable_http_path="/mcp")
@@ -28,8 +29,12 @@ mcp_http_app = mcp.streamable_http_app(streamable_http_path="/mcp")
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     ensure_dirs()
     db.init_db()
-    async with mcp.session_manager.run():
-        yield
+    account_service.keepalive_manager.start()
+    try:
+        async with mcp.session_manager.run():
+            yield
+    finally:
+        account_service.keepalive_manager.stop()
 
 
 app = FastAPI(

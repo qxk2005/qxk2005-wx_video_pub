@@ -229,9 +229,48 @@ def check_login_status(session_id: str, wait_seconds: int = 20) -> Dict[str, Any
 
 @tracked_tool()
 def cancel_login_qr(session_id: str) -> Dict[str, Any]:
-    """取消正在进行的扫码登录会话并关闭后台无头浏览器。"""
+    """取消正在进行的扫码或一键登录会话。"""
     ok = account_service.login_manager.cancel_session(session_id)
     return {"cancelled": ok, "session_id": session_id}
+
+
+@tracked_tool()
+def start_fast_login(
+    account_id: Optional[str] = None,
+    name: Optional[str] = None,
+    is_default: bool = False,
+    wait_seconds: int = 20,
+) -> Dict[str, Any]:
+    """通过本机已登录的 Mac 桌面微信发起「免扫码一键快捷登录」（适合手里只有一部手机无法扫码的场景）。
+
+    原理：调用本机桌面微信快捷授权端口触发确认弹窗，用户点击「允许/确认登录」后自动换取视频号 Cookie 并保存。
+    若在 wait_seconds 内尚未完成确认，可继续调用 `check_login_status(session_id, wait_seconds=30)` 等待完成。
+
+    参数:
+    - account_id: 可选；传入则更新该已有账号的 Cookie
+    - name: 可选；自定义账号备注名
+    - is_default: 是否设为默认账号
+    - wait_seconds: 发起后直接长轮询等待确认的秒数（0-60，默认 20 秒）
+    """
+    session = account_service.login_manager.start_session(
+        account_id=account_id,
+        name=name,
+        is_default=is_default,
+        mode="fast",
+    )
+    sid = session["session_id"]
+    # 短暂等待探测完成，若 wait_seconds > 0 则长轮询等待确认
+    updated = account_service.login_manager.wait_for_login_update(
+        sid, wait_seconds=max(2, int(wait_seconds))
+    )
+    return {
+        "session": updated,
+        "next_step": (
+            "已完成登录，可直接继续发布或查询作品。"
+            if updated and updated.get("status") == "succeeded"
+            else f"若尚未点击确认，请提示用户在微信弹出的授权提示中点击确认，再调用 check_login_status(session_id='{sid}', wait_seconds=30)。"
+        ),
+    }
 
 
 @tracked_tool()

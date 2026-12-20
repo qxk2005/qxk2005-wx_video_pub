@@ -14,14 +14,26 @@ export interface Account {
 
 export interface LoginSession {
   session_id: string
-  mode?: 'http' | 'browser'
+  mode?: 'http' | 'fast' | 'browser'
   status: 'starting' | 'waiting_scan' | 'scanned' | 'succeeded' | 'failed' | 'cancelled'
   message: string
   qr_ready?: boolean
   qr_image_url?: string
+  fast_login_nickname?: string
   account?: Account | null
   error?: string | null
   created_at: string
+}
+
+export interface KeepAliveStatus {
+  enabled: boolean
+  interval_minutes: number
+  last_run_at?: string | null
+  last_summary: {
+    checked: number
+    valid: number
+    expired: number
+  }
 }
 
 export interface Draft {
